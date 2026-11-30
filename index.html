@@ -1,7 +1,824 @@
-<!-- ... existing code ... -->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KDMP Karangcegak — Koperasi Desa Merah Putih</title>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- QRCode Generator -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Tesseract OCR untuk Scan KTP & Layar/Struk Tablet Agrinas -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- SheetJS untuk Export Excel (.xlsx) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    .tab-scroll::-webkit-scrollbar {
+      height: 4px;
+    }
+    .tab-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #print-area, #print-area * {
+        visibility: visible;
+      }
+      #print-area {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        display: block !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notifikasi Mengambang (Pengganti alert) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Header Utama Aplikasi -->
+  <header class="bg-gradient-to-r from-red-800 via-red-700 to-rose-700 text-white shadow-lg sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur flex items-center justify-center border border-white/25 shadow-inner shrink-0">
+          <i data-lucide="store" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 id="header-nama-koperasi" class="text-base sm:text-lg font-extrabold tracking-tight leading-tight">KDMP Karangcegak</h1>
+            <span class="text-[10px] font-bold uppercase tracking-wider bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">Resmi</span>
+          </div>
+          <p id="header-alamat-koperasi" class="text-xs text-red-100 line-clamp-1">Desa Karangcegak, Kec. Sumbang, Kab. Banyumas</p>
+        </div>
+      </div>
+
+      <!-- Navigasi Mode Utama -->
+      <nav class="flex items-center gap-1.5 bg-black/20 p-1 rounded-2xl">
+        <button id="nav-btn-tamu" onclick="switchMode('tamu')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 bg-white text-red-800 shadow-sm">
+          <i data-lucide="shopping-bag" class="w-3.5 h-3.5"></i>
+          <span>Katalog & Daftar</span>
+        </button>
+        <button id="nav-btn-member" onclick="switchMode('member')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 text-white hover:bg-white/10 relative">
+          <i data-lucide="id-card" class="w-3.5 h-3.5"></i>
+          <span>Portal Anggota</span>
+          <span id="nav-member-badge" class="hidden bg-amber-400 text-slate-950 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">0</span>
+        </button>
+        <button id="nav-btn-owner" onclick="bukaPortalOwner()" class="px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 text-white hover:bg-white/10">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          <span>Pengurus / Kasir</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Konten Utama -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-6">
+
+    <!-- ===================================================================== -->
+    <!-- MODE 1: KATALOG TAMU & PENDAFTARAN ANGGOTA                            -->
+    <!-- ===================================================================== -->
+    <section id="view-tamu" class="space-y-6">
+      <!-- Kotak Status Koneksi / Info Katalog -->
+      <div id="status-katalog-box" class="bg-slate-100 border border-slate-200 text-slate-700 rounded-2xl p-4 text-xs font-medium flex items-center justify-between gap-3">
+        <span class="flex items-center gap-2">
+          <i data-lucide="loader-2" class="w-4 h-4 animate-spin text-red-700"></i>
+          Memuat katalog barang koperasi...
+        </span>
+      </div>
+
+      <!-- Bar Kontrol Katalog: Pencarian, Filter Jenis & Ikon Ukuran Kotak -->
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-extrabold text-slate-900">Katalog Produk Koperasi</h2>
+            <p class="text-xs text-slate-500">Pilih kebutuhan pokok, barang bersubsidi, maupun produk unggulan UMKM Desa Karangcegak.</p>
+          </div>
+
+          <!-- Tombol Pengatur Ukuran Grid (Ikon Visual Kotak Kecil / Sedang / Besar) -->
+          <div class="flex items-center gap-2 self-start md:self-auto">
+            <span class="text-[11px] font-semibold text-slate-400 mr-1">Tampilan:</span>
+            <div class="inline-flex bg-slate-100 p-1 rounded-2xl border border-slate-200" role="group" aria-label="Ukuran tampilan katalog">
+              <!-- Ikon Kotak Kecil (3x3) -->
+              <button type="button" id="grid-btn-sm" onclick="setUkuranGrid('sm')" title="Kotak Kecil" class="p-2 rounded-xl transition text-slate-500 hover:text-slate-900">
+                <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="1" y="1" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="6.25" y="1" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="11.5" y="1" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="1" y="6.25" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="6.25" y="6.25" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="11.5" y="6.25" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="1" y="11.5" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="6.25" y="11.5" width="3.5" height="3.5" rx="0.8"/>
+                  <rect x="11.5" y="11.5" width="3.5" height="3.5" rx="0.8"/>
+                </svg>
+              </button>
+              <!-- Ikon Kotak Sedang (2x2) -->
+              <button type="button" id="grid-btn-md" onclick="setUkuranGrid('md')" title="Kotak Sedang" class="p-2 rounded-xl transition bg-white text-red-700 shadow-sm">
+                <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.2"/>
+                  <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.2"/>
+                  <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.2"/>
+                  <rect x="9" y="9" width="5.5" height="5.5" rx="1.2"/>
+                </svg>
+              </button>
+              <!-- Ikon Kotak Besar (1x1) -->
+              <button type="button" id="grid-btn-lg" onclick="setUkuranGrid('lg')" title="Kotak Besar" class="p-2 rounded-xl transition text-slate-500 hover:text-slate-900">
+                <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="2" y="2" width="12" height="12" rx="2.2"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pencarian & Filter Jenis Barang -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2 relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="search-tamu" type="text" oninput="renderKatalogTamu()" placeholder="Cari nama barang (misal: Beras, Gas LPG, Minyak Goreng)..." class="w-full pl-10 pr-4 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600" />
+          </div>
+          <div>
+            <select id="filter-jenis-tamu" onchange="renderKatalogTamu()" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-red-600/20 focus:border-red-600">
+              <option value="SEMUA">Semua Jenis Barang</option>
+              <option value="Non-Subsidi">Non-Subsidi</option>
+              <option value="Barang Subsidi">Barang Subsidi</option>
+              <option value="UMKM">UMKM Desa</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Grid Katalog Produk Square -->
+      <div id="grid-katalog-tamu" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4"></div>
+
+      <!-- Kartu Ajakan Belanja Anggota & Pendaftaran Anggota Baru -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Info Belanja Online Anggota -->
+        <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-3xl p-6 shadow-md flex flex-col justify-between gap-4">
+          <div class="space-y-2">
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider bg-red-600/90 px-3 py-1 rounded-full">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Khusus Anggota Koperasi
+            </span>
+            <h3 class="text-xl font-extrabold">Belanja Online & Kumpulkan Poin SHU</h3>
+            <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Sudah terdaftar sebagai anggota KDMP Karangcegak? Masuk ke Portal Anggota untuk memesan barang dari rumah, memantau status pengemasan & pengantaran secara real-time, serta mengakses Kartu Anggota Virtual.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2.5">
+            <button onclick="switchMode('member')" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm px-5 py-3 rounded-2xl transition inline-flex items-center gap-2 shadow-sm">
+              <i data-lucide="log-in" class="w-4 h-4"></i>
+              Masuk Portal Anggota
+            </button>
+          </div>
+        </div>
+
+        <!-- Form Pendaftaran Anggota Mandiri -->
+        <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-4">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Pendaftaran Anggota Baru</h3>
+            <p class="text-xs text-slate-500">Warga Desa Karangcegak dapat mengajukan keanggotaan secara online untuk diverifikasi pengurus.</p>
+          </div>
+          <form onsubmit="ajukanPendaftaranAnggota(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="reg-nama" type="text" required placeholder="Nama Lengkap Sesuai KTP" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-red-600" />
+            <input id="reg-nik" type="text" maxlength="16" required placeholder="NIK (16 Digit)" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-red-600" />
+            <input id="reg-hp" type="tel" required placeholder="Nomor WhatsApp / HP" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-red-600" />
+            <input id="reg-alamat" type="text" required placeholder="RT / RW / Dusun Karangcegak" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-red-600" />
+            <button type="submit" class="sm:col-span-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm py-3 rounded-2xl transition">
+              Kirim Pengajuan Keanggotaan
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- MODE 2: PORTAL ANGGOTA                                                -->
+    <!-- ===================================================================== -->
+    <section id="view-member" class="hidden space-y-5">
+      <!-- Form Login Anggota (Jika belum login) -->
+      <div id="member-login-box" class="max-w-md mx-auto bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-5">
+        <div class="text-center space-y-1.5">
+          <div class="w-12 h-12 rounded-2xl bg-red-50 text-red-700 flex items-center justify-center mx-auto">
+            <i data-lucide="user-check" class="w-6 h-6"></i>
+          </div>
+          <h2 class="text-xl font-extrabold text-slate-900">Masuk Portal Anggota</h2>
+          <p class="text-xs text-slate-500">Masukkan Nomor Anggota atau 16 digit NIK yang terdaftar di koperasi.</p>
+        </div>
+        <form onsubmit="prosesLoginMember(event)" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Anggota / NIK</label>
+            <input id="login-member-id" type="text" required placeholder="Contoh: KDP-001 atau 3302..." class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:border-red-600" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">PIN Anggota (Default: 123456)</label>
+            <input id="login-member-pin" type="password" value="123456" required class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:border-red-600" />
+          </div>
+          <button type="submit" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold text-sm py-3 rounded-2xl transition shadow-sm">
+            Masuk Sekarang
+          </button>
+        </form>
+      </div>
+
+      <!-- Dashboard Anggota Aktif -->
+      <div id="member-dashboard" class="hidden space-y-5">
+        <!-- Banner Notifikasi Update Pesanan Real-Time -->
+        <div id="member-notif-banner" class="hidden bg-amber-50 border border-amber-300 rounded-3xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div class="flex items-start gap-3">
+            <div class="w-9 h-9 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+              <i data-lucide="bell-ring" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs font-extrabold text-amber-950">Pembaruan Status Pesanan Anda!</p>
+              <p id="member-notif-text" class="text-xs text-amber-900 mt-0.5">Pesanan Anda sedang diproses oleh pengurus gerai.</p>
+            </div>
+          </div>
+          <button onclick="bukaTabMember('pesanan')" class="bg-amber-900 text-white text-xs font-bold px-4 py-2 rounded-xl self-start sm:self-auto shrink-0">
+            Lihat Status Pesanan
+          </button>
+        </div>
+
+        <!-- Header Profil Singkat Anggota -->
+        <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 rounded-2xl bg-red-700 text-white font-extrabold text-lg flex items-center justify-center">
+              <span id="member-avatar-inisial">A</span>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 id="member-nama-display" class="text-base sm:text-lg font-extrabold text-slate-900">Nama Anggota</h2>
+                <span id="member-kode-display" class="text-[11px] font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full">KDP-001</span>
+              </div>
+              <p id="member-nik-display" class="text-xs text-slate-500">NIK: -</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-2xl text-right">
+              <p class="text-[10px] font-bold uppercase text-emerald-700">Poin Belanja</p>
+              <p id="member-poin-display" class="text-base font-extrabold text-emerald-900">0 Poin</p>
+            </div>
+            <button onclick="logoutMember()" class="p-2.5 rounded-2xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200" title="Keluar">
+              <i data-lucide="log-out" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sub-Tab Portal Anggota -->
+        <div class="flex gap-2 overflow-x-auto tab-scroll pb-1">
+          <button id="mtab-btn-belanja" onclick="bukaTabMember('belanja')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-red-700 text-white shrink-0">
+            1. Belanja Online Gerai
+          </button>
+          <button id="mtab-btn-pesanan" onclick="bukaTabMember('pesanan')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0 flex items-center gap-1.5">
+            <span>2. Status & Notifikasi Pesanan</span>
+            <span id="mtab-pesanan-badge" class="hidden bg-red-600 text-white text-[10px] px-1.5 py-0.2 rounded-full">0</span>
+          </button>
+          <button id="mtab-btn-kartu" onclick="bukaTabMember('kartu')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            3. Kartu Anggota Virtual
+          </button>
+        </div>
+
+        <!-- Sub-Pane 1: Belanja Online Anggota -->
+        <div id="member-pane-belanja" class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div class="lg:col-span-2 space-y-4">
+            <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 flex flex-col sm:flex-row gap-3">
+              <div class="relative flex-1">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                <input id="search-member-produk" type="text" oninput="renderKatalogMember()" placeholder="Cari produk untuk dipesan..." class="w-full pl-10 pr-4 py-2.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-red-600" />
+              </div>
+              <select id="filter-jenis-member" onchange="renderKatalogMember()" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white">
+                <option value="SEMUA">Semua Jenis</option>
+                <option value="Non-Subsidi">Non-Subsidi</option>
+                <option value="Barang Subsidi">Barang Subsidi</option>
+                <option value="UMKM">UMKM Desa</option>
+              </select>
+            </div>
+            <div id="grid-katalog-member" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+          </div>
+
+          <!-- Keranjang & Checkout Anggota -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4 self-start sticky top-20">
+            <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <i data-lucide="shopping-cart" class="w-4 h-4 text-red-700"></i>
+              Keranjang Belanja
+            </h3>
+            <div id="member-cart-list" class="space-y-2.5 max-h-64 overflow-y-auto">
+              <p class="text-xs text-slate-400 text-center py-6">Keranjang masih kosong.</p>
+            </div>
+
+            <!-- Syarat KTP jika ada Barang Subsidi -->
+            <div id="member-subsidi-box" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+              <p class="text-[11px] font-extrabold text-amber-900 flex items-center gap-1.5">
+                <i data-lucide="shield-alert" class="w-4 h-4"></i> Verifikasi KTP Barang Bersubsidi
+              </p>
+              <input id="member-nik-subsidi" type="text" maxlength="16" placeholder="NIK 16 Digit Penerima Subsidi" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold" />
+              <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="bukaKameraKTP('member')" class="flex-1 bg-amber-700 text-white text-[11px] font-bold py-2 px-3 rounded-xl inline-flex items-center justify-center gap-1.5">
+                  <i data-lucide="camera" class="w-3.5 h-3.5"></i> Kamera KTP
+                </button>
+                <label class="flex-1 bg-white border border-amber-300 text-amber-900 text-[11px] font-bold py-2 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload KTP
+                  <input type="file" accept="image/*" class="hidden" onchange="prosesFileKTP(event, 'member')" />
+                </label>
+              </div>
+              <p id="member-ocr-status" class="text-[11px] text-amber-800"></p>
+            </div>
+
+            <!-- Metode Pengambilan & Pembayaran -->
+            <div class="space-y-2.5 pt-2 border-t border-slate-100">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Metode Pengambilan</label>
+                <select id="member-metode-ambil" onchange="hitungTotalCartMember()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold">
+                  <option value="Ambil di Gerai">Ambil Langsung di Gerai (Gratis)</option>
+                  <option value="Kirim Kurir Desa">Kirim Kurir Desa Karangcegak</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Metode Pembayaran</label>
+                <select id="member-metode-bayar" onchange="tampilkanInfoBayarMember()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"></select>
+              </div>
+              <!-- Info QRIS / Rekening jika dipilih -->
+              <div id="member-info-bayar-detail" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-3 text-center space-y-2"></div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-100 space-y-1 text-xs">
+              <div class="flex justify-between text-slate-500">
+                <span>Subtotal Barang</span>
+                <span id="member-cart-subtotal" class="font-semibold text-slate-800">Rp 0</span>
+              </div>
+              <div class="flex justify-between text-slate-500">
+                <span>Ongkos Kirim</span>
+                <span id="member-cart-ongkir" class="font-semibold text-slate-800">Rp 0</span>
+              </div>
+              <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-1">
+                <span>Total Bayar</span>
+                <span id="member-cart-total" class="text-red-700">Rp 0</span>
+              </div>
+            </div>
+
+            <button onclick="checkoutMember()" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold text-xs sm:text-sm py-3 rounded-2xl transition shadow-sm">
+              Kirim Pesanan Sekarang
+            </button>
+          </div>
+        </div>
+
+        <!-- Sub-Pane 2: Status & Notifikasi Pesanan Anggota -->
+        <div id="member-pane-pesanan" class="hidden space-y-4">
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200">
+            <h3 class="text-base font-extrabold text-slate-900 mb-1">Pelacakan Status Pesanan Anda</h3>
+            <p class="text-xs text-slate-500 mb-4">Status diperbarui langsung oleh petugas gerai. Klik "Konfirmasi Pesanan Diterima" setelah barang sampai di tangan Anda.</p>
+            <div id="member-orders-list" class="space-y-4"></div>
+          </div>
+        </div>
+
+        <!-- Sub-Pane 3: Kartu Anggota Virtual -->
+        <div id="member-pane-kartu" class="hidden">
+          <div class="max-w-md mx-auto space-y-4">
+            <div id="print-area" class="bg-gradient-to-br from-red-800 via-red-700 to-rose-900 text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
+              <div class="flex items-center justify-between border-b border-white/20 pb-3 mb-4">
+                <div>
+                  <p class="text-[10px] uppercase tracking-widest text-red-200 font-bold">Kartu Anggota Resmi</p>
+                  <h4 class="text-base font-extrabold">KDMP KARANGCEGAK</h4>
+                </div>
+                <i data-lucide="award" class="w-7 h-7 text-amber-300"></i>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <div class="space-y-1.5 text-xs">
+                  <p class="text-red-200 text-[10px]">Nama Anggota</p>
+                  <p id="card-member-nama" class="text-base font-extrabold">-</p>
+                  <p class="text-red-200 text-[10px] pt-1">Nomor Anggota / NIK</p>
+                  <p id="card-member-kode" class="font-mono font-bold text-amber-300">-</p>
+                  <p id="card-member-alamat" class="text-[11px] text-red-100">-</p>
+                </div>
+                <div id="qr-member-virtual" class="bg-white p-2.5 rounded-2xl shrink-0"></div>
+              </div>
+            </div>
+            <button onclick="window.print()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-3 rounded-2xl transition flex items-center justify-center gap-2">
+              <i data-lucide="printer" class="w-4 h-4"></i> Cetak Kartu Anggota (PVC / PDF)
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- MODE 3: PENGURUS / KASIR (OWNER DASHBOARD)                            -->
+    <!-- ===================================================================== -->
+    <section id="view-owner" class="hidden space-y-5">
+      <!-- Login PIN Pengurus -->
+      <div id="owner-login-box" class="max-w-md mx-auto bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-5">
+        <div class="text-center space-y-1.5">
+          <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto">
+            <i data-lucide="lock" class="w-6 h-6"></i>
+          </div>
+          <h2 class="text-xl font-extrabold text-slate-900">Akses Pengurus & Kasir</h2>
+          <p class="text-xs text-slate-500">Masukkan PIN pengelola KDMP Karangcegak (Default: 123456).</p>
+        </div>
+        <form onsubmit="prosesLoginOwner(event)" class="space-y-3.5">
+          <input id="owner-pin-input" type="password" value="123456" required placeholder="Masukkan PIN" class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-center text-lg font-extrabold tracking-widest focus:outline-none focus:border-slate-900" />
+          <button type="submit" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm py-3 rounded-2xl transition">
+            Buka Dashboard Pengurus
+          </button>
+        </form>
+      </div>
+
+      <!-- Dashboard Owner Aktif -->
+      <div id="owner-dashboard" class="hidden space-y-5">
+        <!-- Ringkasan Statistik Cepat -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-400 uppercase">Total Pemasukan</p>
+            <p id="stat-owner-debet" class="text-lg sm:text-xl font-extrabold text-emerald-700 mt-1">Rp 0</p>
+          </div>
+          <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-400 uppercase">Total Pengeluaran</p>
+            <p id="stat-owner-kredit" class="text-lg sm:text-xl font-extrabold text-rose-600 mt-1">Rp 0</p>
+          </div>
+          <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-400 uppercase">Saldo Kas Bersih</p>
+            <p id="stat-owner-saldo" class="text-lg sm:text-xl font-extrabold text-slate-900 mt-1">Rp 0</p>
+          </div>
+          <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-400 uppercase">Pesanan Perlu Proses</p>
+            <p id="stat-owner-pending" class="text-lg sm:text-xl font-extrabold text-amber-600 mt-1">0 Pesanan</p>
+          </div>
+        </div>
+
+        <!-- Menu Tab Dashboard Owner -->
+        <div class="flex gap-2 overflow-x-auto tab-scroll pb-1">
+          <button id="otab-btn-pos" onclick="bukaTabOwner('pos')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-slate-900 text-white shrink-0">
+            1. Kasir POS & Sinkron Agrinas
+          </button>
+          <button id="otab-btn-pesanan" onclick="bukaTabOwner('pesanan')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            2. Pesanan Online & Status
+          </button>
+          <button id="otab-btn-laporan" onclick="bukaTabOwner('laporan')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            3. Buku Kas & Export Excel (.xlsx)
+          </button>
+          <button id="otab-btn-produk" onclick="bukaTabOwner('produk')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            4. Kelola Barang & Stok
+          </button>
+          <button id="otab-btn-anggota" onclick="bukaTabOwner('anggota')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            5. Database Anggota
+          </button>
+          <button id="otab-btn-bayar" onclick="bukaTabOwner('bayar')" class="px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">
+            6. Pengaturan Pembayaran
+          </button>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 1: KASIR POS & SINKRONISASI TABLET AGRINAS            -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-pos" class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- Kiri: Pilih Barang POS + Sinkron Agrinas -->
+          <div class="lg:col-span-2 space-y-5">
+            <!-- Kasir POS -->
+            <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-base font-extrabold text-slate-900">Kasir Gerai (POS)</h3>
+                  <p class="text-xs text-slate-500">Termasuk item kemasan non-katalog (seperti kantong plastik). Stok otomatis berkurang.</p>
+                </div>
+                <div class="relative sm:w-64">
+                  <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input id="search-pos-produk" type="text" oninput="renderPosProduk()" placeholder="Cari barang POS..." class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-slate-900" />
+                </div>
+              </div>
+              <div id="grid-pos-produk" class="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-96 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Sinkronisasi Foto Layar / Struk Tablet Agrinas -->
+            <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="text-[10px] font-extrabold uppercase tracking-wider bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">Anti-Duplikat No. Transaksi</span>
+                  <h3 class="text-base font-extrabold text-slate-900 mt-1">Sinkronisasi Tablet POS Agrinas</h3>
+                  <p class="text-xs text-slate-500">Foto layar <strong>Histori Transaksi Hari Ini</strong> atau struk cetak tablet Agrinas untuk memotong stok & masuk Buku Kas.</p>
+                </div>
+                <label class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-4 py-2.5 rounded-2xl cursor-pointer inline-flex items-center gap-2 shadow-sm">
+                  <i data-lucide="scan-line" class="w-4 h-4"></i>
+                  <span>Foto / Upload Layar Agrinas</span>
+                  <input type="file" accept="image/*" class="hidden" onchange="prosesFotoAgrinas(event)" />
+                </label>
+              </div>
+
+              <div id="agrinas-ocr-status" class="hidden text-xs bg-blue-50 border border-blue-200 text-blue-900 rounded-2xl p-3 font-medium"></div>
+
+              <!-- Daftar Item Hasil Scan / Input Manual Agrinas -->
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                <input id="agrinas-ref-no" type="text" placeholder="No. Transaksi (CO-...)" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
+                <select id="agrinas-pilih-barang" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"></select>
+                <input id="agrinas-qty" type="number" min="1" value="1" placeholder="Qty" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold" />
+                <button type="button" onclick="tambahItemDraftAgrinas()" class="bg-slate-800 text-white text-xs font-bold py-2 px-3 rounded-xl hover:bg-slate-900">
+                  + Tambah ke Daftar
+                </button>
+              </div>
+
+              <div id="agrinas-draft-list" class="space-y-2"></div>
+
+              <button id="btn-sync-agrinas" onclick="sinkronkanAgrinasKeDatabase()" class="hidden w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs py-3 rounded-2xl transition">
+                Sinkronkan ke Stok & Laporan Buku Kas
+              </button>
+            </div>
+          </div>
+
+          <!-- Kanan: Keranjang Kasir POS -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4 self-start sticky top-20">
+            <h3 class="text-base font-extrabold text-slate-900">Struk Transaksi Gerai</h3>
+            <div id="pos-cart-list" class="space-y-2 max-h-60 overflow-y-auto">
+              <p class="text-xs text-slate-400 text-center py-6">Klik barang di sebelah kiri untuk mulai transaksi.</p>
+            </div>
+
+            <!-- Verifikasi NIK jika ada Barang Subsidi -->
+            <div id="pos-subsidi-box" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+              <p class="text-[11px] font-extrabold text-amber-900">Wajib NIK 16 Digit (Barang Subsidi)</p>
+              <input id="pos-nik-subsidi" type="text" maxlength="16" placeholder="Masukkan 16 Digit NIK Pembeli" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold" />
+              <div class="flex gap-2">
+                <button type="button" onclick="bukaKameraKTP('pos')" class="flex-1 bg-amber-700 text-white text-[11px] font-bold py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1">
+                  <i data-lucide="camera" class="w-3.5 h-3.5"></i> Scan KTP
+                </button>
+                <label class="flex-1 bg-white border border-amber-300 text-amber-900 text-[11px] font-bold py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer">
+                  <i data-lucide="image" class="w-3.5 h-3.5"></i> Upload KTP
+                  <input type="file" accept="image/*" class="hidden" onchange="prosesFileKTP(event, 'pos')" />
+                </label>
+              </div>
+              <p id="pos-ocr-status" class="text-[11px] text-amber-800"></p>
+            </div>
+
+            <div class="space-y-2 pt-2 border-t border-slate-100">
+              <input id="pos-nama-pembeli" type="text" placeholder="Nama Pembeli / Anggota (Opsional)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+              <select id="pos-metode-bayar" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"></select>
+            </div>
+
+            <div class="flex justify-between items-center text-sm font-extrabold pt-2 border-t border-slate-100">
+              <span>Total Tagihan</span>
+              <span id="pos-cart-total" class="text-red-700 text-base">Rp 0</span>
+            </div>
+
+            <button onclick="selesaikanTransaksiPOS()" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold text-xs sm:text-sm py-3 rounded-2xl transition shadow-sm">
+              Selesaikan & Catat Transaksi
+            </button>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 2: PESANAN ONLINE & PELACAKAN STATUS                  -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-pesanan" class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900">Manajemen Pesanan Masuk & Status Pengiriman</h3>
+            <p class="text-xs text-slate-500">Klik tombol tahap proses (Konfirmasi, Pengemasan, Diantar/Siap Diambil, Diterima) untuk langsung mengirim notifikasi ke Portal Anggota.</p>
+          </div>
+          <div id="owner-orders-list" class="space-y-3"></div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 3: BUKU KAS & EXPORT EXCEL (.XLSX)                    -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-laporan" class="space-y-5">
+          <!-- Form Catat Pengeluaran Operasional (Kredit) -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-3">
+            <h3 class="text-sm font-extrabold text-slate-900">Catat Pengeluaran Operasional Koperasi (Kredit)</h3>
+            <form onsubmit="tambahPengeluaran(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <input id="exp-uraian" type="text" required placeholder="Nama Barang / Keperluan Pengeluaran" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <input id="exp-qty" type="number" min="1" value="1" required placeholder="Qty" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <input id="exp-nominal" type="number" min="1" required placeholder="Total Nominal (Rp)" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <button type="submit" class="bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs py-2.5 px-4 rounded-2xl transition">
+                + Simpan Pengeluaran
+              </button>
+            </form>
+          </div>
+
+          <!-- Tabel Buku Kas Tersinkron -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">Buku Kas Umum & Rincian Transaksi</h3>
+                <p class="text-xs text-slate-500">Tersinkron otomatis dengan Kasir POS, Pesanan Online, dan Tablet Agrinas. Klik "Hapus" jika ada salah input untuk mengembalikan stok.</p>
+              </div>
+              <button onclick="exportExcelBukuKas()" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-4 py-2.5 rounded-2xl transition inline-flex items-center gap-2 shadow-sm">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                Download Excel (.xlsx)
+              </button>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-emerald-800 text-white">
+                    <th class="p-3 font-bold whitespace-nowrap">No</th>
+                    <th class="p-3 font-bold whitespace-nowrap">Tanggal</th>
+                    <th class="p-3 font-bold whitespace-nowrap">Qty</th>
+                    <th class="p-3 font-bold whitespace-nowrap">Nama Barang</th>
+                    <th class="p-3 font-bold whitespace-nowrap text-right">Harga Satuan</th>
+                    <th class="p-3 font-bold whitespace-nowrap">Metode Pembayaran</th>
+                    <th class="p-3 font-bold whitespace-nowrap text-right">Debet</th>
+                    <th class="p-3 font-bold whitespace-nowrap text-right">Kredit</th>
+                    <th class="p-3 font-bold whitespace-nowrap text-right">Saldo</th>
+                    <th class="p-3 font-bold whitespace-nowrap">Keterangan</th>
+                    <th class="p-3 font-bold whitespace-nowrap text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="tabel-buku-kas-body" class="divide-y divide-slate-200"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 4: KELOLA BARANG, HARGA, STOK & NON-KATALOG           -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-produk" class="space-y-5">
+          <!-- Form Tambah Barang Baru -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <h3 class="text-base font-extrabold text-slate-900">Tambah Barang Baru</h3>
+            <form onsubmit="tambahProdukBaru(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <input id="prod-nama" type="text" required placeholder="Nama Barang (misal: Beras SPHP 5kg / Kantong Plastik)" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <input id="prod-harga" type="number" min="0" required placeholder="Harga Jual (Rp)" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <input id="prod-stok" type="number" min="0" required placeholder="Stok Awal" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <select id="prod-jenis" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs font-semibold bg-white">
+                <option value="Non-Subsidi">Jenis: Non-Subsidi</option>
+                <option value="Barang Subsidi">Jenis: Barang Subsidi (Wajib KTP)</option>
+                <option value="UMKM">Jenis: Produk UMKM Desa</option>
+              </select>
+              <input id="prod-foto" type="url" placeholder="Link URL Foto Square (Opsional)" class="px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs" />
+              <label class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input id="prod-hide-katalog" type="checkbox" class="w-4 h-4 rounded text-red-700" />
+                <span>Sembunyikan dari Katalog (Khusus Kasir / Kemasan)</span>
+              </label>
+              <button type="submit" class="sm:col-span-2 lg:col-span-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-3 rounded-2xl transition">
+                + Simpan Barang ke Database
+              </button>
+            </form>
+          </div>
+
+          <!-- Tabel Daftar Barang (Urut A-Z + Edit Harga, Stok & Non-Katalog) -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">Daftar Inventaris & Harga Barang</h3>
+                <p class="text-xs text-slate-500">Ubah harga, stok, atau status tampil katalog (termasuk harga kantong plastik kemasan) lalu klik "Simpan".</p>
+              </div>
+              <div class="relative sm:w-64">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input id="search-owner-produk" type="text" oninput="renderTabelProdukOwner()" placeholder="Cari barang inventaris..." class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs" />
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100 text-slate-700">
+                    <th class="p-3 font-bold">Nama Barang</th>
+                    <th class="p-3 font-bold">Jenis</th>
+                    <th class="p-3 font-bold">Harga (Rp)</th>
+                    <th class="p-3 font-bold">Sisa Stok</th>
+                    <th class="p-3 font-bold">Tampil Katalog</th>
+                    <th class="p-3 font-bold text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="tabel-produk-owner-body" class="divide-y divide-slate-200"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 5: DATABASE ANGGOTA & HAPUS AMAN                      -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-anggota" class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-extrabold text-slate-900">Database Anggota Koperasi</h3>
+              <p class="text-xs text-slate-500">Kelola verifikasi pendaftaran baru dan data anggota aktif.</p>
+            </div>
+            <input id="search-owner-anggota" type="text" oninput="renderTabelAnggotaOwner()" placeholder="Cari nama / NIK anggota..." class="sm:w-64 px-3.5 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700">
+                  <th class="p-3 font-bold">Kode</th>
+                  <th class="p-3 font-bold">Nama Lengkap</th>
+                  <th class="p-3 font-bold">NIK</th>
+                  <th class="p-3 font-bold">Alamat / HP</th>
+                  <th class="p-3 font-bold">Status</th>
+                  <th class="p-3 font-bold text-center">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="tabel-anggota-owner-body" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- OWNER TAB 6: PENGATURAN METODE PEMBAYARAN FLEKSIBEL             -->
+        <!-- =============================================================== -->
+        <div id="owner-pane-bayar" class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-5 max-w-2xl">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900">Pengaturan Metode Pembayaran Gerai & Online</h3>
+            <p class="text-xs text-slate-500">Aktifkan atau nonaktifkan metode pembayaran yang tersedia untuk anggota dan kasir.</p>
+          </div>
+          <form onsubmit="simpanPengaturanBayar(event)" class="space-y-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 cursor-pointer">
+                <input id="set-pay-cash" type="checkbox" class="w-4 h-4 text-red-700" checked />
+                <span class="font-bold text-slate-800">Tunai (Cash)</span>
+              </label>
+              <label class="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 cursor-pointer">
+                <input id="set-pay-debit" type="checkbox" class="w-4 h-4 text-red-700" checked />
+                <span class="font-bold text-slate-800">Kartu Debit / EDC</span>
+              </label>
+              <label class="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 cursor-pointer">
+                <input id="set-pay-qris" type="checkbox" class="w-4 h-4 text-red-700" checked />
+                <span class="font-bold text-slate-800">QRIS Gerai</span>
+              </label>
+              <label class="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 cursor-pointer">
+                <input id="set-pay-va" type="checkbox" class="w-4 h-4 text-red-700" checked />
+                <span class="font-bold text-slate-800">Transfer Bank / Virtual Account</span>
+              </label>
+            </div>
+
+            <!-- Upload / URL QRIS -->
+            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <p class="font-extrabold text-slate-800">Gambar QRIS Koperasi</p>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input id="set-qris-url" type="text" placeholder="Link gambar QRIS atau upload file di samping" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                <label class="bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl cursor-pointer text-center">
+                  Upload Foto QRIS
+                  <input type="file" accept="image/*" class="hidden" onchange="uploadGambarQRIS(event)" />
+                </label>
+              </div>
+              <img id="preview-qris-owner" src="" alt="Preview QRIS" class="hidden w-36 h-36 object-contain rounded-xl border border-slate-200 bg-white p-1" />
+            </div>
+
+            <!-- Rekening Bank / VA -->
+            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <p class="font-extrabold text-slate-800">Rekening Transfer / Virtual Account</p>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input id="set-bank-nama" type="text" placeholder="Nama Bank (misal: BRI)" class="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                <input id="set-bank-norek" type="text" placeholder="Nomor Rekening / VA" class="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                <input id="set-bank-an" type="text" placeholder="Atas Nama" class="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+              </div>
+            </div>
+
+            <button type="submit" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold py-3 rounded-2xl transition">
+              Simpan Pengaturan Pembayaran
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Kamera Live Scan KTP -->
+  <div id="modal-kamera-ktp" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-slate-900">Pindai KTP Penerima Barang Subsidi</h3>
+        <button onclick="tutupKameraKTP()" class="p-1.5 rounded-xl bg-slate-100 text-slate-600">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="relative rounded-2xl overflow-hidden bg-slate-900 aspect-video">
+        <video id="video-ktp" autoplay playsinline class="w-full h-full object-cover"></video>
+        <!-- Bingkai Panduan Kuning -->
+        <div class="absolute inset-4 border-2 border-amber-400 rounded-xl pointer-events-none flex items-end justify-center pb-2">
+          <span class="bg-black/60 text-amber-300 text-[10px] font-bold px-2.5 py-0.5 rounded-full">Posisikan 16 Digit NIK di dalam kotak kuning</span>
+        </div>
+      </div>
+      <canvas id="canvas-ktp" class="hidden"></canvas>
+      <button onclick="ambilGambarKameraKTP()" class="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs py-3 rounded-2xl transition flex items-center justify-center gap-2">
+        <i data-lucide="camera" class="w-4 h-4"></i> Jepret & Baca 16 Digit NIK
+      </button>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-slate-200 py-4 px-4 text-center text-xs text-slate-500">
+    KDMP Karangcegak — Sistem Manajemen Gerai, Anggota & Buku Kas Terpadu
+  </footer>
+
   <script>
     // =========================================================================
-    // KONFIGURASI SUPABASE & STATE GLOBAL
+    // 1. KONFIGURASI SUPABASE & STATE GLOBAL
     // =========================================================================
     const SUPABASE_URL = 'https://nqngmswcsybndnrmuusb.supabase.co';
     const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5xbmdtc3djc3libmRucm11dXNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM5MzA2OTQsImV4cCI6MjA4OTUwNjY5NH0.hE6_yL8d7L3qL3M9c4v1x2n5b8v0c3x6z9a2s5d8f1g';
@@ -17,9 +834,84 @@
 
     const state = {
       mode: 'tamu',
-<!-- ... existing code ... -->
+      ukuranGrid: 'md', // 'sm' | 'md' | 'lg'
+      produk: [],
+      anggota: [],
+      pesanan: [],
+      pengeluaran: [],
+      profil: {
+        nama_koperasi: 'KDMP Karangcegak',
+        alamat: 'Desa Karangcegak, Kec. Sumbang, Kab. Banyumas',
+        pin_owner: '123456',
+        ongkir_desa: 3000,
+        pay_cash_aktif: true,
+        pay_debit_aktif: true,
+        pay_qris_aktif: true,
+        pay_va_aktif: true,
+        qris_image_url: '',
+        bank_nama: 'BRI / BRIVA Koperasi',
+        bank_norek: '',
+        bank_atas_nama: 'KDMP Karangcegak'
+      },
+      currentUser: null,
+      ownerLoggedIn: false,
+      memberCart: [],
+      posCart: [],
+      agrinasDraft: [],
+      kameraTarget: 'member',
+      kameraStream: null,
+      confirmDeleteTxId: null,
+      confirmDeleteAnggotaId: null
+    };
+
     // =========================================================================
-    // MUAT DATA DARI SUPABASE
+    // 2. UTILITAS TAMPILAN & FORMAT
+    // =========================================================================
+    function showToast(pesan, tipe = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const warna =
+        tipe === 'success' ? 'bg-emerald-800 text-white border-emerald-600' :
+        tipe === 'error' ? 'bg-rose-800 text-white border-rose-600' :
+        'bg-slate-900 text-white border-slate-700';
+      const el = document.createElement('div');
+      el.className = `${warna} border px-4 py-3 rounded-2xl shadow-lg text-xs font-semibold pointer-events-auto transition-all`;
+      el.textContent = pesan;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 3600);
+    }
+
+    function formatRupiah(angka) {
+      return 'Rp ' + Number(angka || 0).toLocaleString('id-ID');
+    }
+
+    function formatTanggal(tglStr) {
+      if (!tglStr) return new Date().toLocaleDateString('id-ID');
+      const d = new Date(tglStr);
+      if (isNaN(d.getTime())) return String(tglStr);
+      return d.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    }
+
+    function getFallbackImg(nama) {
+      const text = encodeURIComponent((nama || 'Produk').slice(0, 18));
+      return `https://placehold.co/400x400/f1f5f9/334155?text=${text}`;
+    }
+
+    function badgeJenisHTML(jenis) {
+      if (jenis === 'Barang Subsidi') {
+        return `<span class="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">Subsidi</span>`;
+      }
+      if (jenis === 'UMKM') {
+        return `<span class="text-[10px] font-bold bg-purple-100 text-purple-900 px-2 py-0.5 rounded-full">UMKM</span>`;
+      }
+      return `<span class="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">Non-Subsidi</span>`;
+    }
+
+    // =========================================================================
+    // 3. MUAT DATA SUPABASE (ANTI-BLANK & RESILIEN)
     // =========================================================================
     async function muatSemuaData() {
       const statusBox = document.getElementById('status-katalog-box');
@@ -27,15 +919,14 @@
       if (!client) {
         if (statusBox) {
           statusBox.className = 'bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-4 text-xs font-semibold flex items-center justify-between gap-3';
-          statusBox.innerHTML = '<span>Menunggu koneksi library database...</span><button onclick="muatSemuaData()" class="bg-amber-700 text-white px-3 py-1.5 rounded-xl font-bold">Muat Ulang</button>';
+          statusBox.innerHTML = `<span>Menghubungkan ke server database...</span><button onclick="muatSemuaData()" class="bg-amber-800 text-white px-3 py-1.5 rounded-xl font-bold">Muat Ulang</button>`;
         }
         return;
       }
+
       try {
-        // Ambil data produk tanpa filter order kolom agar tidak gagal jika skema berbeda
         const resProd = await client.from('produk').select('*');
         if (resProd.error) {
-          console.error('Error produk:', resProd.error);
           if (statusBox) {
             statusBox.className = 'bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs font-semibold flex items-center justify-between gap-3';
             statusBox.innerHTML = `<span>Gagal memuat produk: ${resProd.error.message}</span><button onclick="muatSemuaData()" class="bg-rose-700 text-white px-3 py-1.5 rounded-xl font-bold">Coba Lagi</button>`;
@@ -56,14 +947,13 @@
           if (statusBox) {
             if (state.produk.length === 0) {
               statusBox.className = 'bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-4 text-xs font-semibold flex items-center justify-between gap-3';
-              statusBox.innerHTML = `<span>Belum ada barang di database. Buka menu <strong>Pengurus / Kasir</strong> untuk menambah barang pertama.</span><button onclick="bukaPortalOwner()" class="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold">Tambah Barang</button>`;
+              statusBox.innerHTML = `<span>Belum ada barang di database. Buka menu <strong>Pengurus / Kasir</strong> untuk menambah barang pertama.</span><button onclick="bukaPortalOwner()" class="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold shrink-0">Tambah Barang</button>`;
             } else {
               statusBox.classList.add('hidden');
             }
           }
         }
 
-        // Muat tabel pendukung secara terpisah agar satu tabel error tidak mematikan seluruh layar
         const [resAng, resPes, resPeng, resProf] = await Promise.all([
           client.from('anggota').select('*'),
           client.from('pesanan').select('*'),
@@ -78,7 +968,9 @@
           state.profil = { ...state.profil, ...resProf.data[0] };
         }
 
+        renderProfilHeader();
         isiFormPengaturanBayar();
+        renderDropdownMetodeBayar();
         renderKatalogTamu();
         if (state.currentUser) renderPortalMember();
         if (state.ownerLoggedIn) renderSemuaOwner();
@@ -86,12 +978,1496 @@
         console.error(err);
         if (statusBox) {
           statusBox.className = 'bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 text-xs font-semibold';
-          statusBox.textContent = 'Terjadi gangguan jaringan saat menghubungi database.';
+          statusBox.textContent = 'Gangguan koneksi jaringan ke database.';
         }
       }
     }
     window.muatSemuaData = muatSemuaData;
 
+    function renderProfilHeader() {
+      const namaEl = document.getElementById('header-nama-koperasi');
+      const alamatEl = document.getElementById('header-alamat-koperasi');
+      if (namaEl && state.profil.nama_koperasi) namaEl.textContent = state.profil.nama_koperasi;
+      if (alamatEl && state.profil.alamat) alamatEl.textContent = state.profil.alamat;
+    }
+
     // =========================================================================
-    // NAVIGASI & LOGIN
-<!-- ... existing code ... -->
+    // 4. NAVIGASI MODE & PENGATUR UKURAN GRID KATALOG
+    // =========================================================================
+    function switchMode(mode) {
+      state.mode = mode;
+      ['tamu', 'member', 'owner'].forEach(m => {
+        const view = document.getElementById(`view-${m}`);
+        const btn = document.getElementById(`nav-btn-${m}`);
+        if (view) view.classList.toggle('hidden', m !== mode);
+        if (btn) {
+          if (m === mode) {
+            btn.classList.remove('text-white', 'hover:bg-white/10');
+            btn.classList.add('bg-white', 'text-red-800', 'shadow-sm');
+          } else {
+            btn.classList.add('text-white', 'hover:bg-white/10');
+            btn.classList.remove('bg-white', 'text-red-800', 'shadow-sm');
+          }
+        }
+      });
+      if (mode === 'tamu') renderKatalogTamu();
+      if (mode === 'member' && state.currentUser) renderPortalMember();
+      if (mode === 'owner' && state.ownerLoggedIn) renderSemuaOwner();
+    }
+
+    function bukaPortalOwner() {
+      switchMode('owner');
+      if (state.ownerLoggedIn) {
+        document.getElementById('owner-login-box').classList.add('hidden');
+        document.getElementById('owner-dashboard').classList.remove('hidden');
+        renderSemuaOwner();
+      }
+    }
+
+    function setUkuranGrid(ukuran) {
+      state.ukuranGrid = ukuran;
+      ['sm', 'md', 'lg'].forEach(u => {
+        const btn = document.getElementById(`grid-btn-${u}`);
+        if (!btn) return;
+        if (u === ukuran) {
+          btn.className = 'p-2 rounded-xl transition bg-white text-red-700 shadow-sm';
+        } else {
+          btn.className = 'p-2 rounded-xl transition text-slate-500 hover:text-slate-900';
+        }
+      });
+      renderKatalogTamu();
+    }
+
+    function renderKatalogTamu() {
+      const grid = document.getElementById('grid-katalog-tamu');
+      if (!grid) return;
+
+      // Sesuaikan kelas grid sesuai ukuran tombol kotak
+      if (state.ukuranGrid === 'sm') {
+        grid.className = 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3';
+      } else if (state.ukuranGrid === 'lg') {
+        grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5';
+      } else {
+        grid.className = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4';
+      }
+
+      const keyword = (document.getElementById('search-tamu')?.value || '').toLowerCase();
+      const filterJenis = document.getElementById('filter-jenis-tamu')?.value || 'SEMUA';
+
+      // Sembunyikan item khusus kasir/kemasan dari katalog publik
+      const list = state.produk.filter(p => {
+        if (p.sembunyikan_katalog) return false;
+        const matchNama = (p.nama || '').toLowerCase().includes(keyword);
+        const matchJenis = filterJenis === 'SEMUA' || p.jenis_barang === filterJenis;
+        return matchNama && matchJenis;
+      });
+
+      if (list.length === 0) {
+        grid.innerHTML = `<div class="col-span-full bg-white rounded-3xl p-8 text-center text-xs text-slate-400 border border-slate-200">Tidak ada barang yang sesuai dengan pencarian.</div>`;
+        return;
+      }
+
+      const isSmall = state.ukuranGrid === 'sm';
+      grid.innerHTML = list.map(p => {
+        const imgUrl = p.foto_url || getFallbackImg(p.nama);
+        const habis = p.stok <= 0;
+        return `
+          <div class="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col justify-between group hover:shadow-md transition">
+            <div>
+              <div class="relative aspect-square w-full bg-slate-100 overflow-hidden">
+                <img src="${imgUrl}" onerror="this.onerror=null;this.src='${getFallbackImg(p.nama)}'" alt="${p.nama}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                <div class="absolute top-2 left-2">${badgeJenisHTML(p.jenis_barang)}</div>
+                ${habis ? `<div class="absolute inset-0 bg-slate-950/60 flex items-center justify-center"><span class="bg-rose-600 text-white text-[10px] font-extrabold px-2.5 py-1 rounded-full">Stok Habis</span></div>` : ''}
+              </div>
+              <div class="${isSmall ? 'p-2.5' : 'p-3.5'} space-y-1">
+                <h4 class="${isSmall ? 'text-xs' : 'text-sm'} font-extrabold text-slate-900 line-clamp-2 leading-snug">${p.nama}</h4>
+                <p class="${isSmall ? 'text-xs' : 'text-sm'} font-extrabold text-red-700">${formatRupiah(p.harga)}</p>
+                <p class="text-[11px] text-slate-500">Stok: <strong class="text-slate-700">${p.stok}</strong></p>
+              </div>
+            </div>
+            <div class="${isSmall ? 'px-2.5 pb-2.5' : 'px-3.5 pb-3.5'}">
+              <button onclick="switchMode('member')" class="w-full bg-slate-100 hover:bg-red-700 hover:text-white text-slate-800 font-bold text-[11px] py-2 rounded-xl transition">
+                Pesan via Anggota
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 5. PENDAFTARAN MANDIRI & PORTAL ANGGOTA
+    // =========================================================================
+    async function ajukanPendaftaranAnggota(e) {
+      e.preventDefault();
+      const client = getSupabaseClient();
+      if (!client) return showToast('Database belum terhubung.', 'error');
+
+      const nama = document.getElementById('reg-nama').value.trim();
+      const nik = document.getElementById('reg-nik').value.trim();
+      const no_hp = document.getElementById('reg-hp').value.trim();
+      const alamat = document.getElementById('reg-alamat').value.trim();
+
+      if (nik.length !== 16 || !/^\d+$/.test(nik)) {
+        return showToast('NIK harus berupa 16 digit angka.', 'error');
+      }
+
+      const kode_anggota = 'KDP-' + String(state.anggota.length + 1).padStart(3, '0');
+      const { error } = await client.from('anggota').insert([{
+        kode_anggota,
+        nama,
+        nik,
+        no_hp,
+        alamat,
+        pin: '123456',
+        poin: 0,
+        status: 'Menunggu Verifikasi'
+      }]);
+
+      if (error) return showToast('Gagal mengirim pengajuan: ' + error.message, 'error');
+      e.target.reset();
+      showToast('Pengajuan anggota terkirim! Silakan konfirmasi ke pengurus gerai.', 'success');
+      muatSemuaData();
+    }
+
+    function prosesLoginMember(e) {
+      e.preventDefault();
+      const idInput = document.getElementById('login-member-id').value.trim().toLowerCase();
+      const pinInput = document.getElementById('login-member-pin').value.trim();
+
+      const found = state.anggota.find(a =>
+        ((a.kode_anggota || '').toLowerCase() === idInput || (a.nik || '') === idInput) &&
+        String(a.pin || '123456') === pinInput
+      );
+
+      if (!found) {
+        return showToast('Nomor Anggota/NIK atau PIN tidak ditemukan.', 'error');
+      }
+      if (found.status === 'Menunggu Verifikasi') {
+        return showToast('Akun Anda masih menunggu verifikasi pengurus gerai.', 'error');
+      }
+
+      state.currentUser = found;
+      document.getElementById('member-login-box').classList.add('hidden');
+      document.getElementById('member-dashboard').classList.remove('hidden');
+      renderPortalMember();
+      showToast(`Selamat datang, ${found.nama}!`, 'success');
+    }
+
+    function logoutMember() {
+      state.currentUser = null;
+      state.memberCart = [];
+      document.getElementById('member-login-box').classList.remove('hidden');
+      document.getElementById('member-dashboard').classList.add('hidden');
+    }
+
+    function bukaTabMember(tab) {
+      ['belanja', 'pesanan', 'kartu'].forEach(t => {
+        document.getElementById(`member-pane-${t}`)?.classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`mtab-btn-${t}`);
+        if (btn) {
+          btn.className = t === tab
+            ? 'px-4 py-2.5 rounded-2xl text-xs font-bold bg-red-700 text-white shrink-0 flex items-center gap-1.5'
+            : 'px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0 flex items-center gap-1.5';
+        }
+      });
+      if (tab === 'pesanan') tandaiNotifMemberDibaca();
+    }
+
+    function renderPortalMember() {
+      const u = state.currentUser;
+      if (!u) return;
+
+      // Refresh data user terbaru dari state.anggota
+      const fresh = state.anggota.find(a => a.id === u.id) || u;
+      state.currentUser = fresh;
+
+      document.getElementById('member-avatar-inisial').textContent = (fresh.nama || 'A')[0].toUpperCase();
+      document.getElementById('member-nama-display').textContent = fresh.nama;
+      document.getElementById('member-kode-display').textContent = fresh.kode_anggota || '-';
+      document.getElementById('member-nik-display').textContent = `NIK: ${fresh.nik || '-'}`;
+      document.getElementById('member-poin-display').textContent = `${fresh.poin || 0} Poin`;
+      if (fresh.nik) document.getElementById('member-nik-subsidi').value = fresh.nik;
+
+      // Kartu Virtual & QR
+      document.getElementById('card-member-nama').textContent = fresh.nama;
+      document.getElementById('card-member-kode').textContent = `${fresh.kode_anggota || ''} / ${fresh.nik || ''}`;
+      document.getElementById('card-member-alamat').textContent = fresh.alamat || 'Desa Karangcegak';
+      const qrBox = document.getElementById('qr-member-virtual');
+      if (qrBox && window.QRCode) {
+        qrBox.innerHTML = '';
+        new QRCode(qrBox, { text: fresh.kode_anggota || fresh.nik || 'KDMP', width: 84, height: 84 });
+      }
+
+      renderKatalogMember();
+      renderCartMember();
+      renderPesananMember();
+      lucide.createIcons();
+    }
+
+    function renderKatalogMember() {
+      const grid = document.getElementById('grid-katalog-member');
+      if (!grid) return;
+      const kw = (document.getElementById('search-member-produk')?.value || '').toLowerCase();
+      const jenis = document.getElementById('filter-jenis-member')?.value || 'SEMUA';
+
+      const list = state.produk.filter(p => {
+        if (p.sembunyikan_katalog) return false;
+        return (p.nama || '').toLowerCase().includes(kw) && (jenis === 'SEMUA' || p.jenis_barang === jenis);
+      });
+
+      grid.innerHTML = list.map(p => {
+        const imgUrl = p.foto_url || getFallbackImg(p.nama);
+        const habis = p.stok <= 0;
+        return `
+          <div class="bg-white rounded-3xl border border-slate-200 p-3 flex flex-col justify-between gap-2.5 shadow-sm">
+            <div>
+              <div class="relative aspect-square rounded-2xl overflow-hidden bg-slate-100 mb-2">
+                <img src="${imgUrl}" onerror="this.onerror=null;this.src='${getFallbackImg(p.nama)}'" class="w-full h-full object-cover" />
+                <div class="absolute top-1.5 left-1.5">${badgeJenisHTML(p.jenis_barang)}</div>
+              </div>
+              <h4 class="text-xs font-extrabold text-slate-900 line-clamp-2">${p.nama}</h4>
+              <p class="text-xs font-extrabold text-red-700 mt-0.5">${formatRupiah(p.harga)}</p>
+              <p class="text-[10px] text-slate-500">Sisa stok: ${p.stok}</p>
+            </div>
+            <button ${habis ? 'disabled' : ''} onclick="tambahKeCartMember('${p.id}')" class="w-full py-2 rounded-xl text-[11px] font-bold transition ${habis ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-red-700 hover:bg-red-800 text-white'}">
+              ${habis ? 'Stok Habis' : '+ Keranjang'}
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function tambahKeCartMember(prodId) {
+      const prod = state.produk.find(p => String(p.id) === String(prodId));
+      if (!prod || prod.stok <= 0) return;
+      const existing = state.memberCart.find(c => String(c.id) === String(prodId));
+      if (existing) {
+        if (existing.qty >= prod.stok) return showToast('Jumlah melebihi sisa stok.', 'error');
+        existing.qty += 1;
+      } else {
+        state.memberCart.push({ ...prod, qty: 1 });
+      }
+      renderCartMember();
+    }
+
+    function ubahQtyCartMember(prodId, delta) {
+      const idx = state.memberCart.findIndex(c => String(c.id) === String(prodId));
+      if (idx === -1) return;
+      const prod = state.produk.find(p => String(p.id) === String(prodId));
+      const nextQty = state.memberCart[idx].qty + delta;
+      if (nextQty <= 0) {
+        state.memberCart.splice(idx, 1);
+      } else if (prod && nextQty > prod.stok) {
+        return showToast('Stok tidak mencukupi.', 'error');
+      } else {
+        state.memberCart[idx].qty = nextQty;
+      }
+      renderCartMember();
+    }
+
+    function renderCartMember() {
+      const listEl = document.getElementById('member-cart-list');
+      if (!listEl) return;
+
+      if (state.memberCart.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Keranjang masih kosong.</p>`;
+      } else {
+        listEl.innerHTML = state.memberCart.map(c => `
+          <div class="flex items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200/70">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-slate-900 truncate">${c.nama}</p>
+              <p class="text-[11px] text-slate-500">${formatRupiah(c.harga)} × ${c.qty}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="ubahQtyCartMember('${c.id}', -1)" class="w-6 h-6 rounded-lg bg-white border border-slate-200 text-xs font-bold">-</button>
+              <span class="text-xs font-extrabold w-5 text-center">${c.qty}</span>
+              <button onclick="ubahQtyCartMember('${c.id}', 1)" class="w-6 h-6 rounded-lg bg-white border border-slate-200 text-xs font-bold">+</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const adaSubsidi = state.memberCart.some(c => c.jenis_barang === 'Barang Subsidi');
+      document.getElementById('member-subsidi-box')?.classList.toggle('hidden', !adaSubsidi);
+      hitungTotalCartMember();
+    }
+
+    function hitungTotalCartMember() {
+      const subtotal = state.memberCart.reduce((s, c) => s + c.harga * c.qty, 0);
+      const metode = document.getElementById('member-metode-ambil')?.value || 'Ambil di Gerai';
+      const ongkir = (metode === 'Kirim Kurir Desa' && subtotal > 0) ? Number(state.profil.ongkir_desa || 3000) : 0;
+      document.getElementById('member-cart-subtotal').textContent = formatRupiah(subtotal);
+      document.getElementById('member-cart-ongkir').textContent = formatRupiah(ongkir);
+      document.getElementById('member-cart-total').textContent = formatRupiah(subtotal + ongkir);
+    }
+
+    function tampilkanInfoBayarMember() {
+      const metode = document.getElementById('member-metode-bayar')?.value || '';
+      const box = document.getElementById('member-info-bayar-detail');
+      if (!box) return;
+
+      if (metode.includes('QRIS')) {
+        box.classList.remove('hidden');
+        const qrisImg = state.profil.qris_image_url || 'https://placehold.co/240x240/ffffff/0f172a?text=QRIS+KDMP';
+        box.innerHTML = `
+          <p class="text-[11px] font-bold text-slate-700">Scan QRIS Resmi KDMP Karangcegak</p>
+          <img src="${qrisImg}" class="w-36 h-36 mx-auto object-contain rounded-xl border border-slate-200 bg-white p-1" />
+        `;
+      } else if (metode.includes('Transfer')) {
+        box.classList.remove('hidden');
+        box.innerHTML = `
+          <p class="text-[11px] font-bold text-slate-700">${state.profil.bank_nama || 'BRI Koperasi'}</p>
+          <p class="text-sm font-mono font-extrabold text-slate-900">${state.profil.bank_norek || 'Hubungi Admin Gerai'}</p>
+          <p class="text-[11px] text-slate-500">a.n. ${state.profil.bank_atas_nama || 'KDMP Karangcegak'}</p>
+        `;
+      } else {
+        box.classList.add('hidden');
+      }
+    }
+
+    async function checkoutMember() {
+      if (!state.currentUser) return;
+      if (state.memberCart.length === 0) return showToast('Keranjang belanja masih kosong.', 'error');
+
+      const adaSubsidi = state.memberCart.some(c => c.jenis_barang === 'Barang Subsidi');
+      const nikSub = (document.getElementById('member-nik-subsidi')?.value || '').trim();
+      if (adaSubsidi && (nikSub.length !== 16 || !/^\d+$/.test(nikSub))) {
+        return showToast('Pembelian barang subsidi wajib menyertakan 16 digit NIK KTP.', 'error');
+      }
+
+      const client = getSupabaseClient();
+      if (!client) return showToast('Database belum terhubung.', 'error');
+
+      const metodeAmbil = document.getElementById('member-metode-ambil').value;
+      const metodeBayar = document.getElementById('member-metode-bayar').value;
+      const subtotal = state.memberCart.reduce((s, c) => s + c.harga * c.qty, 0);
+      const ongkir = metodeAmbil === 'Kirim Kurir Desa' ? Number(state.profil.ongkir_desa || 3000) : 0;
+      const total = subtotal + ongkir;
+
+      const itemsPayload = state.memberCart.map(c => ({
+        id: c.id,
+        nama: c.nama,
+        qty: c.qty,
+        harga: c.harga,
+        jenis_barang: c.jenis_barang
+      }));
+
+      const payloadFull = {
+        anggota_id: state.currentUser.id,
+        nama_pembeli: state.currentUser.nama,
+        nik_subsidi: adaSubsidi ? nikSub : null,
+        items: itemsPayload,
+        total_harga: total,
+        metode_pengambilan: metodeAmbil,
+        metode_bayar: metodeBayar,
+        status: 'Menunggu Konfirmasi',
+        waktu_update: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        unread_member: false
+      };
+
+      let { error } = await client.from('pesanan').insert([payloadFull]);
+      if (error) {
+        // Fallback jika kolom tambahan belum ditambahkan di Supabase
+        const resFallback = await client.from('pesanan').insert([{
+          anggota_id: state.currentUser.id,
+          nama_pembeli: state.currentUser.nama,
+          items: itemsPayload,
+          total_harga: total,
+          metode_pengambilan: metodeAmbil,
+          status: 'Menunggu Konfirmasi'
+        }]);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal membuat pesanan: ' + error.message, 'error');
+
+      // Kurangi stok barang secara otomatis
+      await kurangiStokProduk(itemsPayload);
+
+      // Tambah poin anggota (1 poin per Rp 10.000)
+      const tambahanPoin = Math.floor(subtotal / 10000);
+      if (tambahanPoin > 0 && state.currentUser.id) {
+        await client.from('anggota').update({ poin: Number(state.currentUser.poin || 0) + tambahanPoin }).eq('id', state.currentUser.id);
+      }
+
+      state.memberCart = [];
+      showToast('Pesanan berhasil dikirim! Pantau statusnya di tab Status Pesanan.', 'success');
+      await muatSemuaData();
+      bukaTabMember('pesanan');
+    }
+
+    function renderPesananMember() {
+      const u = state.currentUser;
+      if (!u) return;
+      const listEl = document.getElementById('member-orders-list');
+      const myOrders = state.pesanan
+        .filter(o => String(o.anggota_id) === String(u.id) || (o.nama_pembeli || '').toLowerCase() === (u.nama || '').toLowerCase())
+        .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+      const unreadList = myOrders.filter(o => o.unread_member);
+      const navBadge = document.getElementById('nav-member-badge');
+      const tabBadge = document.getElementById('mtab-pesanan-badge');
+      const banner = document.getElementById('member-notif-banner');
+
+      if (unreadList.length > 0) {
+        navBadge.textContent = unreadList.length;
+        navBadge.classList.remove('hidden');
+        tabBadge.textContent = unreadList.length;
+        tabBadge.classList.remove('hidden');
+        banner.classList.remove('hidden');
+        document.getElementById('member-notif-text').textContent = `Pesanan #${unreadList[0].id} berstatus: ${unreadList[0].status}`;
+      } else {
+        navBadge.classList.add('hidden');
+        tabBadge.classList.add('hidden');
+        banner.classList.add('hidden');
+      }
+
+      if (myOrders.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Anda belum memiliki riwayat pesanan.</p>`;
+        return;
+      }
+
+      const tahapan = ['Menunggu Konfirmasi', 'Sedang Dikemas', 'Sedang Diantar', 'Pesanan Diterima'];
+      listEl.innerHTML = myOrders.map(o => {
+        const items = Array.isArray(o.items) ? o.items : [];
+        const labelTahap3 = o.metode_pengambilan === 'Ambil di Gerai' ? 'Siap Diambil' : 'Sedang Diantar';
+        const curIdx =
+          o.status === 'Pesanan Diterima' || o.status === 'Selesai' ? 3 :
+          o.status === 'Sedang Diantar' || o.status === 'Siap Diambil' ? 2 :
+          o.status === 'Sedang Dikemas' ? 1 : 0;
+
+        return `
+          <div class="border border-slate-200 rounded-2xl p-4 space-y-3 ${o.unread_member ? 'bg-amber-50/40 border-amber-300' : 'bg-white'}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="text-xs font-extrabold text-slate-900">Pesanan #${o.id}</span>
+                <span class="text-[11px] text-slate-500 ml-2">${formatTanggal(o.created_at)} • ${o.metode_pengambilan || 'Ambil di Gerai'}</span>
+              </div>
+              <span class="text-xs font-extrabold px-3 py-1 rounded-full ${curIdx === 3 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">
+                ${o.status}
+              </span>
+            </div>
+
+            <!-- Stepper 4 Langkah -->
+            <div class="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold">
+              ${tahapan.map((t, idx) => {
+                const label = idx === 2 ? labelTahap3 : t;
+                const aktif = idx <= curIdx;
+                return `
+                  <div class="p-2 rounded-xl ${aktif ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-400'}">
+                    ${label}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="text-xs text-slate-600 space-y-1 bg-slate-50 p-3 rounded-xl">
+              ${items.map(it => `<div class="flex justify-between"><span>${it.nama} × ${it.qty}</span><span class="font-semibold">${formatRupiah(it.harga * it.qty)}</span></div>`).join('')}
+              <div class="flex justify-between font-extrabold text-slate-900 pt-1 border-t border-slate-200">
+                <span>Total (${o.metode_bayar || 'Tunai'})</span>
+                <span class="text-red-700">${formatRupiah(o.total_harga)}</span>
+              </div>
+            </div>
+
+            ${curIdx < 3 ? `
+              <button onclick="ubahStatusPesanan('${o.id}', 'Pesanan Diterima', false)" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs py-2.5 rounded-xl transition">
+                Konfirmasi Pesanan Diterima
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function tandaiNotifMemberDibaca() {
+      const u = state.currentUser;
+      const client = getSupabaseClient();
+      if (!u || !client) return;
+      const unread = state.pesanan.filter(o => (String(o.anggota_id) === String(u.id)) && o.unread_member);
+      for (const o of unread) {
+        await client.from('pesanan').update({ unread_member: false }).eq('id', o.id);
+        o.unread_member = false;
+      }
+      renderPesananMember();
+    }
+
+    // =========================================================================
+    // 6. KAMERA LIVE & OCR KTP (BARANG SUBSIDI)
+    // =========================================================================
+    async function bukaKameraKTP(target) {
+      state.kameraTarget = target;
+      const modal = document.getElementById('modal-kamera-ktp');
+      const video = document.getElementById('video-ktp');
+      if (!modal || !video) return;
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' }
+        });
+        state.kameraStream = stream;
+        video.srcObject = stream;
+        modal.classList.remove('hidden');
+      } catch (err) {
+        showToast('Kamera tidak tersedia di perangkat ini. Silakan gunakan tombol Upload KTP.', 'error');
+      }
+    }
+
+    function tutupKameraKTP() {
+      if (state.kameraStream) {
+        state.kameraStream.getTracks().forEach(t => t.stop());
+        state.kameraStream = null;
+      }
+      document.getElementById('modal-kamera-ktp')?.classList.add('hidden');
+    }
+
+    async function ambilGambarKameraKTP() {
+      const video = document.getElementById('video-ktp');
+      const canvas = document.getElementById('canvas-ktp');
+      if (!video || !canvas) return;
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 360;
+      const ctx = canvas.getContext('2d');
+      ctx.filter = 'grayscale(100%) contrast(165%)';
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/png');
+      tutupKameraKTP();
+      await jalankanOcrKTP(dataUrl, state.kameraTarget);
+    }
+
+    function prosesFileKTP(e, target) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        // Tingkatkan kontras di canvas sebelum OCR
+        const img = new Image();
+        img.onload = async () => {
+          const canvas = document.getElementById('canvas-ktp');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx.filter = 'grayscale(100%) contrast(165%)';
+          ctx.drawImage(img, 0, 0);
+          await jalankanOcrKTP(canvas.toDataURL('image/png'), target);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function jalankanOcrKTP(imageSource, target) {
+      const statusEl = document.getElementById(`${target}-ocr-status`);
+      const inputEl = document.getElementById(`${target}-nik-subsidi`);
+      if (statusEl) statusEl.textContent = 'Membaca 16 digit NIK dari KTP...';
+
+      try {
+        if (!window.Tesseract) throw new Error('Library OCR belum siap');
+        const res = await Tesseract.recognize(imageSource, 'eng');
+        const rawText = (res.data.text || '').replace(/[^0-9]/g, ' ');
+        const match16 = rawText.match(/\b\d{16}\b/);
+        if (match16 && inputEl) {
+          inputEl.value = match16[0];
+          if (statusEl) statusEl.textContent = `NIK terbaca otomatis: ${match16[0]}`;
+          showToast('16 digit NIK berhasil dibaca dari KTP!', 'success');
+        } else {
+          if (statusEl) statusEl.textContent = '16 digit NIK belum terbaca jelas, silakan ketik manual atau foto ulang lebih dekat.';
+          showToast('NIK belum terbaca jelas, silakan ketik manual.', 'info');
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = 'Gagal memindai otomatis, silakan ketik 16 digit NIK manual.';
+      }
+    }
+
+    // =========================================================================
+    // 7. OWNER DASHBOARD: KASIR POS & SINKRONISASI TABLET AGRINAS
+    // =========================================================================
+    function prosesLoginOwner(e) {
+      e.preventDefault();
+      const pin = document.getElementById('owner-pin-input').value.trim();
+      const validPin = String(state.profil.pin_owner || '123456');
+      if (pin !== validPin) {
+        return showToast('PIN Pengurus salah.', 'error');
+      }
+      state.ownerLoggedIn = true;
+      document.getElementById('owner-login-box').classList.add('hidden');
+      document.getElementById('owner-dashboard').classList.remove('hidden');
+      renderSemuaOwner();
+      showToast('Berhasil masuk Dashboard Pengurus & Kasir.', 'success');
+    }
+
+    function bukaTabOwner(tab) {
+      ['pos', 'pesanan', 'laporan', 'produk', 'anggota', 'bayar'].forEach(t => {
+        document.getElementById(`owner-pane-${t}`)?.classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`otab-btn-${t}`);
+        if (btn) {
+          btn.className = t === tab
+            ? 'px-4 py-2.5 rounded-2xl text-xs font-bold bg-slate-900 text-white shrink-0'
+            : 'px-4 py-2.5 rounded-2xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0';
+        }
+      });
+    }
+
+    function renderSemuaOwner() {
+      renderPosProduk();
+      renderDropdownAgrinas();
+      renderOwnerOrders();
+      renderBukuKasDanStatistik();
+      renderTabelProdukOwner();
+      renderTabelAnggotaOwner();
+      lucide.createIcons();
+    }
+
+    function renderPosProduk() {
+      const grid = document.getElementById('grid-pos-produk');
+      if (!grid) return;
+      const kw = (document.getElementById('search-pos-produk')?.value || '').toLowerCase();
+      const list = state.produk.filter(p => (p.nama || '').toLowerCase().includes(kw));
+
+      grid.innerHTML = list.map(p => {
+        const habis = p.stok <= 0;
+        return `
+          <button type="button" ${habis ? 'disabled' : ''} onclick="tambahKeCartPOS('${p.id}')" class="text-left p-3 rounded-2xl border transition flex flex-col justify-between gap-2 ${habis ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed' : 'bg-white border-slate-200 hover:border-red-600 hover:shadow-sm'}">
+            <div>
+              <div class="flex flex-wrap gap-1 mb-1">
+                ${badgeJenisHTML(p.jenis_barang)}
+                ${p.sembunyikan_katalog ? `<span class="text-[10px] font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">Non-Katalog</span>` : ''}
+              </div>
+              <p class="text-xs font-extrabold text-slate-900 line-clamp-2">${p.nama}</p>
+            </div>
+            <div>
+              <p class="text-xs font-extrabold text-red-700">${formatRupiah(p.harga)}</p>
+              <p class="text-[10px] text-slate-500">Stok: ${p.stok}</p>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function tambahKeCartPOS(prodId) {
+      const prod = state.produk.find(p => String(p.id) === String(prodId));
+      if (!prod || prod.stok <= 0) return;
+      const existing = state.posCart.find(c => String(c.id) === String(prodId));
+      if (existing) {
+        if (existing.qty >= prod.stok) return showToast('Melebihi stok tersedia.', 'error');
+        existing.qty += 1;
+      } else {
+        state.posCart.push({ ...prod, qty: 1 });
+      }
+      renderCartPOS();
+    }
+
+    function ubahQtyCartPOS(prodId, delta) {
+      const idx = state.posCart.findIndex(c => String(c.id) === String(prodId));
+      if (idx === -1) return;
+      const prod = state.produk.find(p => String(p.id) === String(prodId));
+      const nextQty = state.posCart[idx].qty + delta;
+      if (nextQty <= 0) {
+        state.posCart.splice(idx, 1);
+      } else if (prod && nextQty > prod.stok) {
+        return showToast('Stok tidak cukup.', 'error');
+      } else {
+        state.posCart[idx].qty = nextQty;
+      }
+      renderCartPOS();
+    }
+
+    function renderCartPOS() {
+      const listEl = document.getElementById('pos-cart-list');
+      if (!listEl) return;
+      if (state.posCart.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Klik barang di sebelah kiri untuk mulai transaksi.</p>`;
+      } else {
+        listEl.innerHTML = state.posCart.map(c => `
+          <div class="flex items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-slate-900 truncate">${c.nama}</p>
+              <p class="text-[11px] text-slate-500">${formatRupiah(c.harga)} × ${c.qty}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="ubahQtyCartPOS('${c.id}', -1)" class="w-6 h-6 rounded-lg bg-white border border-slate-200 text-xs font-bold">-</button>
+              <span class="text-xs font-extrabold w-5 text-center">${c.qty}</span>
+              <button onclick="ubahQtyCartPOS('${c.id}', 1)" class="w-6 h-6 rounded-lg bg-white border border-slate-200 text-xs font-bold">+</button>
+            </div>
+          </div>
+        `).join('');
+      }
+      const adaSubsidi = state.posCart.some(c => c.jenis_barang === 'Barang Subsidi');
+      document.getElementById('pos-subsidi-box')?.classList.toggle('hidden', !adaSubsidi);
+      const total = state.posCart.reduce((s, c) => s + c.harga * c.qty, 0);
+      document.getElementById('pos-cart-total').textContent = formatRupiah(total);
+    }
+
+    async function selesaikanTransaksiPOS() {
+      if (state.posCart.length === 0) return showToast('Keranjang kasir masih kosong.', 'error');
+      const adaSubsidi = state.posCart.some(c => c.jenis_barang === 'Barang Subsidi');
+      const nikSub = (document.getElementById('pos-nik-subsidi')?.value || '').trim();
+      if (adaSubsidi && (nikSub.length !== 16 || !/^\d+$/.test(nikSub))) {
+        return showToast('Transaksi barang subsidi wajib 16 digit NIK KTP.', 'error');
+      }
+
+      const client = getSupabaseClient();
+      if (!client) return showToast('Database belum terhubung.', 'error');
+
+      const pembeli = (document.getElementById('pos-nama-pembeli')?.value || '').trim() || 'Pembeli Gerai (POS)';
+      const metodeBayar = document.getElementById('pos-metode-bayar')?.value || 'Tunai (Cash)';
+      const total = state.posCart.reduce((s, c) => s + c.harga * c.qty, 0);
+      const itemsPayload = state.posCart.map(c => ({
+        id: c.id,
+        nama: c.nama,
+        qty: c.qty,
+        harga: c.harga,
+        jenis_barang: c.jenis_barang
+      }));
+
+      let { error } = await client.from('pesanan').insert([{
+        nama_pembeli: pembeli,
+        nik_subsidi: adaSubsidi ? nikSub : null,
+        items: itemsPayload,
+        total_harga: total,
+        metode_pengambilan: 'Beli Langsung di Gerai',
+        metode_bayar: metodeBayar,
+        status: 'Pesanan Diterima'
+      }]);
+
+      if (error) {
+        const resFallback = await client.from('pesanan').insert([{
+          nama_pembeli: pembeli,
+          items: itemsPayload,
+          total_harga: total,
+          metode_pengambilan: 'Beli Langsung di Gerai',
+          status: 'Pesanan Diterima'
+        }]);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal menyimpan transaksi POS: ' + error.message, 'error');
+
+      await kurangiStokProduk(itemsPayload);
+      state.posCart = [];
+      document.getElementById('pos-nama-pembeli').value = '';
+      document.getElementById('pos-nik-subsidi').value = '';
+      renderCartPOS();
+      showToast('Transaksi POS tersimpan & stok otomatis berkurang!', 'success');
+      muatSemuaData();
+    }
+
+    async function kurangiStokProduk(items) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      for (const it of items) {
+        const prod = state.produk.find(p => String(p.id) === String(it.id) || (p.nama || '').toLowerCase() === (it.nama || '').toLowerCase());
+        if (prod) {
+          const stokBaru = Math.max(0, Number(prod.stok || 0) - Number(it.qty || 0));
+          await client.from('produk').update({ stok: stokBaru }).eq('id', prod.id);
+        }
+      }
+    }
+
+    async function kembalikanStokProduk(items) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      for (const it of items) {
+        const prod = state.produk.find(p => String(p.id) === String(it.id) || (p.nama || '').toLowerCase() === (it.nama || '').toLowerCase());
+        if (prod) {
+          const stokBaru = Number(prod.stok || 0) + Number(it.qty || 0);
+          await client.from('produk').update({ stok: stokBaru }).eq('id', prod.id);
+        }
+      }
+    }
+
+    // --- Sinkronisasi Tablet POS Agrinas ---
+    function renderDropdownAgrinas() {
+      const sel = document.getElementById('agrinas-pilih-barang');
+      if (!sel) return;
+      sel.innerHTML = state.produk.map(p => `<option value="${p.id}">${p.nama} (${formatRupiah(p.harga)})</option>`).join('');
+    }
+
+    async function prosesFotoAgrinas(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const statusEl = document.getElementById('agrinas-ocr-status');
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = 'Membaca layar / struk tablet Agrinas...';
+
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        try {
+          if (!window.Tesseract) throw new Error('OCR belum siap');
+          const res = await Tesseract.recognize(ev.target.result, 'eng');
+          const text = res.data.text || '';
+
+          // Deteksi nomor transaksi Agrinas (misal CO-281126-03954-105225)
+          const refMatch = text.match(/CO-[0-9\-]+/i);
+          if (refMatch) {
+            const refNo = refMatch[0].toUpperCase();
+            document.getElementById('agrinas-ref-no').value = refNo;
+            // Cek anti-duplikat
+            const sudahAda = state.pesanan.some(p => (p.ref_agrinas || '').toUpperCase() === refNo || (p.nama_pembeli || '').includes(refNo));
+            if (sudahAda) {
+              statusEl.textContent = `Peringatan: Transaksi ${refNo} sudah pernah disinkronkan sebelumnya!`;
+              return showToast(`Transaksi ${refNo} sudah pernah tercatat (Anti-Duplikat).`, 'error');
+            }
+          }
+
+          // Cocokkan nama barang & pola Qty x Rp
+          const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+          let ditemukan = 0;
+          state.produk.forEach(prod => {
+            const kataKunci = prod.nama.toLowerCase().split(' ').slice(0, 2).join(' ');
+            const idxBaris = lines.findIndex(l => l.toLowerCase().includes(kataKunci));
+            if (idxBaris !== -1) {
+              const gabungan = lines.slice(idxBaris, idxBaris + 3).join(' ');
+              const qtyMatch = gabungan.match(/(\d+)\s*[x×]\s*Rp/i);
+              const qty = qtyMatch ? Number(qtyMatch[1]) : 1;
+              state.agrinasDraft.push({
+                id: prod.id,
+                nama: prod.nama,
+                qty,
+                harga: prod.harga,
+                jenis_barang: prod.jenis_barang
+              });
+              ditemukan++;
+            }
+          });
+
+          renderDraftAgrinas();
+          statusEl.textContent = ditemukan > 0
+            ? `Berhasil mendeteksi ${ditemukan} barang dari layar Agrinas. Periksa daftar di bawah lalu klik Sinkronkan.`
+            : 'Teks layar terbaca, silakan pilih barang & jumlah secara manual di bawah lalu klik Tambah.';
+        } catch (err) {
+          statusEl.textContent = 'Gagal membaca otomatis, silakan pilih barang terjual Agrinas secara manual di bawah.';
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function tambahItemDraftAgrinas() {
+      const prodId = document.getElementById('agrinas-pilih-barang')?.value;
+      const qty = Math.max(1, Number(document.getElementById('agrinas-qty')?.value || 1));
+      const prod = state.produk.find(p => String(p.id) === String(prodId));
+      if (!prod) return;
+      state.agrinasDraft.push({
+        id: prod.id,
+        nama: prod.nama,
+        qty,
+        harga: prod.harga,
+        jenis_barang: prod.jenis_barang
+      });
+      renderDraftAgrinas();
+    }
+
+    function hapusItemDraftAgrinas(idx) {
+      state.agrinasDraft.splice(idx, 1);
+      renderDraftAgrinas();
+    }
+
+    function renderDraftAgrinas() {
+      const listEl = document.getElementById('agrinas-draft-list');
+      const btnSync = document.getElementById('btn-sync-agrinas');
+      if (state.agrinasDraft.length === 0) {
+        listEl.innerHTML = '';
+        btnSync.classList.add('hidden');
+        return;
+      }
+      btnSync.classList.remove('hidden');
+      listEl.innerHTML = state.agrinasDraft.map((d, idx) => `
+        <div class="flex items-center justify-between bg-blue-50/70 border border-blue-200 px-3.5 py-2 rounded-xl text-xs">
+          <span><strong>${d.nama}</strong> × ${d.qty} (${formatRupiah(d.harga * d.qty)})</span>
+          <button onclick="hapusItemDraftAgrinas(${idx})" class="text-rose-600 font-bold">Hapus</button>
+        </div>
+      `).join('');
+    }
+
+    async function sinkronkanAgrinasKeDatabase() {
+      if (state.agrinasDraft.length === 0) return;
+      const client = getSupabaseClient();
+      if (!client) return;
+
+      const refNo = (document.getElementById('agrinas-ref-no')?.value || '').trim().toUpperCase() || ('AGR-' + Date.now());
+      const sudahAda = state.pesanan.some(p => (p.ref_agrinas || '').toUpperCase() === refNo || (p.nama_pembeli || '').includes(refNo));
+      if (sudahAda) {
+        return showToast(`Nomor transaksi ${refNo} sudah pernah disinkronkan!`, 'error');
+      }
+
+      const total = state.agrinasDraft.reduce((s, d) => s + d.harga * d.qty, 0);
+      let { error } = await client.from('pesanan').insert([{
+        nama_pembeli: `Tablet Agrinas (${refNo})`,
+        ref_agrinas: refNo,
+        items: state.agrinasDraft,
+        total_harga: total,
+        metode_pengambilan: 'Tablet POS Agrinas',
+        metode_bayar: 'Tunai (Agrinas)',
+        status: 'Pesanan Diterima'
+      }]);
+
+      if (error) {
+        const resFallback = await client.from('pesanan').insert([{
+          nama_pembeli: `Tablet Agrinas (${refNo})`,
+          items: state.agrinasDraft,
+          total_harga: total,
+          metode_pengambilan: 'Tablet POS Agrinas',
+          status: 'Pesanan Diterima'
+        }]);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal sinkronisasi Agrinas: ' + error.message, 'error');
+
+      await kurangiStokProduk(state.agrinasDraft);
+      state.agrinasDraft = [];
+      document.getElementById('agrinas-ref-no').value = '';
+      renderDraftAgrinas();
+      showToast('Data Tablet Agrinas berhasil disinkronkan ke Stok & Buku Kas!', 'success');
+      muatSemuaData();
+    }
+
+    // =========================================================================
+    // 8. PELACAKAN STATUS PESANAN & NOTIFIKASI ANGGOTA (OWNER)
+    // =========================================================================
+    function renderOwnerOrders() {
+      const listEl = document.getElementById('owner-orders-list');
+      if (!listEl) return;
+      const sorted = [...state.pesanan].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+      if (sorted.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Belum ada transaksi atau pesanan masuk.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = sorted.map(o => {
+        const items = Array.isArray(o.items) ? o.items : [];
+        const labelKirim = o.metode_pengambilan === 'Ambil di Gerai' ? 'Siap Diambil' : 'Sedang Diantar';
+        return `
+          <div class="border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="text-xs font-extrabold text-slate-900">#${o.id} — ${o.nama_pembeli || 'Pelanggan'}</span>
+                <span class="text-[11px] text-slate-500 ml-2">${formatTanggal(o.created_at)} • ${o.metode_pengambilan || 'Gerai'} • ${o.metode_bayar || 'Tunai'}</span>
+              </div>
+              <span class="text-xs font-extrabold px-3 py-1 rounded-full ${o.status === 'Pesanan Diterima' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">
+                ${o.status}
+              </span>
+            </div>
+
+            <div class="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl space-y-1">
+              ${items.map(it => `<div class="flex justify-between"><span>${it.nama} × ${it.qty}</span><span class="font-semibold">${formatRupiah(it.harga * it.qty)}</span></div>`).join('')}
+              <div class="flex justify-between font-extrabold text-slate-900 pt-1 border-t border-slate-200">
+                <span>Total Transaksi</span>
+                <span class="text-red-700">${formatRupiah(o.total_harga)}</span>
+              </div>
+            </div>
+
+            <!-- 4 Tombol Aksi Status Pesanan -->
+            <div class="flex flex-wrap gap-2">
+              <button onclick="ubahStatusPesanan('${o.id}', 'Menunggu Konfirmasi', true)" class="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-slate-200 hover:bg-slate-100">
+                Konfirmasi
+              </button>
+              <button onclick="ubahStatusPesanan('${o.id}', 'Sedang Dikemas', true)" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-100 text-amber-900 hover:bg-amber-200">
+                Pengemasan
+              </button>
+              <button onclick="ubahStatusPesanan('${o.id}', '${labelKirim}', true)" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-blue-100 text-blue-900 hover:bg-blue-200">
+                ${labelKirim}
+              </button>
+              <button onclick="ubahStatusPesanan('${o.id}', 'Pesanan Diterima', true)" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-700 text-white hover:bg-emerald-800">
+                Diterima
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function ubahStatusPesanan(orderId, statusBaru, kirimNotif) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      let { error } = await client.from('pesanan').update({
+        status: statusBaru,
+        unread_member: kirimNotif,
+        waktu_update: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      }).eq('id', orderId);
+
+      if (error) {
+        const resFallback = await client.from('pesanan').update({ status: statusBaru }).eq('id', orderId);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal memperbarui status: ' + error.message, 'error');
+      showToast(`Status pesanan diperbarui menjadi: ${statusBaru}`, 'success');
+      muatSemuaData();
+    }
+
+    // =========================================================================
+    // 9. BUKU KAS, HAPUS TRANSAKSI (KEMBALIKAN STOK) & EXPORT EXCEL (.XLSX)
+    // =========================================================================
+    function susunBarisBukuKas() {
+      const baris = [];
+
+      // 1. Pemasukan dari seluruh pesanan/transaksi POS/Agrinas (Debet)
+      state.pesanan.forEach(p => {
+        const items = Array.isArray(p.items) && p.items.length > 0
+          ? p.items
+          : [{ nama: `Transaksi #${p.id}`, qty: 1, harga: Number(p.total_harga || 0), jenis_barang: 'Non-Subsidi' }];
+
+        items.forEach((it, idx) => {
+          const subtotalItem = Number(it.harga || 0) * Number(it.qty || 1);
+          baris.push({
+            rawId: p.id,
+            sumber: 'pesanan',
+            isFirstItem: idx === 0,
+            timestamp: new Date(p.created_at || Date.now()).getTime(),
+            tanggal: formatTanggal(p.created_at),
+            qty: Number(it.qty || 1),
+            nama_barang: it.nama || 'Barang Gerai',
+            harga_satuan: Number(it.harga || 0),
+            metode_bayar: p.metode_bayar || 'Tunai (Cash)',
+            debet: subtotalItem,
+            kredit: 0,
+            keterangan: it.jenis_barang || 'Non-Subsidi'
+          });
+        });
+      });
+
+      // 2. Pengeluaran Operasional (Kredit)
+      state.pengeluaran.forEach(e => {
+        const nominal = Number(e.nominal || e.jumlah || 0);
+        const qty = Number(e.qty || 1);
+        baris.push({
+          rawId: e.id,
+          sumber: 'pengeluaran',
+          isFirstItem: true,
+          timestamp: new Date(e.created_at || Date.now()).getTime(),
+          tanggal: formatTanggal(e.created_at),
+          qty,
+          nama_barang: e.uraian || e.keterangan || 'Pengeluaran Operasional',
+          harga_satuan: qty > 0 ? Math.round(nominal / qty) : nominal,
+          metode_bayar: 'Kas Keluar',
+          debet: 0,
+          kredit: nominal,
+          keterangan: 'Pengeluaran Operasional'
+        });
+      });
+
+      // Urutkan kronologis agar saldo berjalan akurat
+      baris.sort((a, b) => a.timestamp - b.timestamp);
+
+      let saldo = 0;
+      return baris.map((b, i) => {
+        saldo += (b.debet - b.kredit);
+        return {
+          no: i + 1,
+          ...b,
+          saldo
+        };
+      });
+    }
+
+    function renderBukuKasDanStatistik() {
+      const rows = susunBarisBukuKas();
+      const totalDebet = rows.reduce((s, r) => s + r.debet, 0);
+      const totalKredit = rows.reduce((s, r) => s + r.kredit, 0);
+      const saldoAkhir = totalDebet - totalKredit;
+      const pendingCount = state.pesanan.filter(p => p.status !== 'Pesanan Diterima' && p.status !== 'Selesai').length;
+
+      document.getElementById('stat-owner-debet').textContent = formatRupiah(totalDebet);
+      document.getElementById('stat-owner-kredit').textContent = formatRupiah(totalKredit);
+      document.getElementById('stat-owner-saldo').textContent = formatRupiah(saldoAkhir);
+      document.getElementById('stat-owner-pending').textContent = `${pendingCount} Pesanan`;
+
+      const tbody = document.getElementById('tabel-buku-kas-body');
+      if (!tbody) return;
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-slate-400">Belum ada transaksi tercatat di Buku Kas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        const keyTx = `${r.sumber}-${r.rawId}`;
+        const isConfirming = state.confirmDeleteTxId === keyTx;
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-semibold">${r.no}</td>
+            <td class="p-3 whitespace-nowrap">${r.tanggal}</td>
+            <td class="p-3 font-bold">${r.qty}</td>
+            <td class="p-3 font-semibold text-slate-900">${r.nama_barang}</td>
+            <td class="p-3 text-right whitespace-nowrap">${formatRupiah(r.harga_satuan)}</td>
+            <td class="p-3 whitespace-nowrap">${r.metode_bayar}</td>
+            <td class="p-3 text-right font-bold text-emerald-700 whitespace-nowrap">${r.debet > 0 ? formatRupiah(r.debet) : '-'}</td>
+            <td class="p-3 text-right font-bold text-rose-600 whitespace-nowrap">${r.kredit > 0 ? formatRupiah(r.kredit) : '-'}</td>
+            <td class="p-3 text-right font-extrabold text-slate-900 whitespace-nowrap">${formatRupiah(r.saldo)}</td>
+            <td class="p-3 whitespace-nowrap">${r.keterangan}</td>
+            <td class="p-3 text-center whitespace-nowrap">
+              ${!r.isFirstItem ? `<span class="text-[10px] text-slate-400">1 struk</span>` :
+                isConfirming ? `
+                  <div class="inline-flex items-center gap-1">
+                    <button onclick="eksekusiHapusTransaksi('${r.sumber}', '${r.rawId}')" class="bg-rose-700 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">Ya, Hapus</button>
+                    <button onclick="batalHapusTransaksi()" class="bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-1 rounded-lg">Batal</button>
+                  </div>
+                ` : `
+                  <button onclick="mintaHapusTransaksi('${keyTx}')" class="text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-bold text-[11px]">
+                    Hapus
+                  </button>
+                `
+              }
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function mintaHapusTransaksi(keyTx) {
+      state.confirmDeleteTxId = keyTx;
+      renderBukuKasDanStatistik();
+    }
+
+    function batalHapusTransaksi() {
+      state.confirmDeleteTxId = null;
+      renderBukuKasDanStatistik();
+    }
+
+    async function eksekusiHapusTransaksi(sumber, rawId) {
+      const client = getSupabaseClient();
+      if (!client) return;
+
+      if (sumber === 'pesanan') {
+        const target = state.pesanan.find(p => String(p.id) === String(rawId));
+        if (target && Array.isArray(target.items)) {
+          await kembalikanStokProduk(target.items);
+        }
+        const { error } = await client.from('pesanan').delete().eq('id', rawId);
+        if (error) return showToast('Gagal menghapus transaksi: ' + error.message, 'error');
+        showToast('Transaksi dihapus & stok barang otomatis dikembalikan!', 'success');
+      } else {
+        const { error } = await client.from('pengeluaran').delete().eq('id', rawId);
+        if (error) return showToast('Gagal menghapus pengeluaran: ' + error.message, 'error');
+        showToast('Catatan pengeluaran dihapus.', 'success');
+      }
+
+      state.confirmDeleteTxId = null;
+      muatSemuaData();
+    }
+
+    async function tambahPengeluaran(e) {
+      e.preventDefault();
+      const client = getSupabaseClient();
+      if (!client) return;
+      const uraian = document.getElementById('exp-uraian').value.trim();
+      const qty = Number(document.getElementById('exp-qty').value || 1);
+      const nominal = Number(document.getElementById('exp-nominal').value || 0);
+
+      let { error } = await client.from('pengeluaran').insert([{ uraian, qty, nominal }]);
+      if (error) {
+        const resFallback = await client.from('pengeluaran').insert([{ uraian, nominal }]);
+        error = resFallback.error;
+      }
+      if (error) return showToast('Gagal menyimpan pengeluaran: ' + error.message, 'error');
+      e.target.reset();
+      showToast('Pengeluaran operasional dicatat ke Buku Kas.', 'success');
+      muatSemuaData();
+    }
+
+    function exportExcelBukuKas() {
+      if (!window.XLSX) return showToast('Library Excel belum siap, coba muat ulang halaman.', 'error');
+      const rows = susunBarisBukuKas();
+
+      const aoa = [
+        ['BUKU KAS UMUM & LAPORAN TRANSAKSI'],
+        [(state.profil.nama_koperasi || 'KDMP KARANGCEGAK').toUpperCase()],
+        [state.profil.alamat || 'Desa Karangcegak, Kec. Sumbang, Kab. Banyumas'],
+        [],
+        ['No', 'Tanggal', 'Qty', 'Nama Barang', 'Harga Satuan', 'Metode Pembayaran', 'Debet', 'Kredit', 'Saldo', 'Keterangan']
+      ];
+
+      rows.forEach(r => {
+        aoa.push([
+          r.no,
+          r.tanggal,
+          r.qty,
+          r.nama_barang,
+          r.harga_satuan,
+          r.metode_bayar,
+          r.debet,
+          r.kredit,
+          r.saldo,
+          r.keterangan
+        ]);
+      });
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = [
+        { wch: 6 }, { wch: 14 }, { wch: 8 }, { wch: 28 }, { wch: 15 },
+        { wch: 20 }, { wch: 15 }, { wch: 15 }, { wch: 16 }, { wch: 22 }
+      ];
+      ws['!merges'] = [
+        { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
+        { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
+        { s: { r: 2, c: 0 }, e: { r: 2, c: 9 } }
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Buku Kas KDMP');
+      XLSX.writeFile(wb, `Laporan_Buku_Kas_KDMP_Karangcegak_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('File Excel (.xlsx) berhasil diunduh!', 'success');
+    }
+
+    // =========================================================================
+    // 10. KELOLA BARANG & EDIT HARGA / STOK / NON-KATALOG (OWNER)
+    // =========================================================================
+    async function tambahProdukBaru(e) {
+      e.preventDefault();
+      const client = getSupabaseClient();
+      if (!client) return;
+
+      const nama = document.getElementById('prod-nama').value.trim();
+      const harga = Number(document.getElementById('prod-harga').value || 0);
+      const stok = Number(document.getElementById('prod-stok').value || 0);
+      const jenis_barang = document.getElementById('prod-jenis').value;
+      const foto_url = document.getElementById('prod-foto').value.trim();
+      const sembunyikan_katalog = document.getElementById('prod-hide-katalog').checked;
+
+      let { error } = await client.from('produk').insert([{
+        nama,
+        harga,
+        stok,
+        jenis_barang,
+        foto_url,
+        sembunyikan_katalog
+      }]);
+
+      if (error) {
+        const resFallback = await client.from('produk').insert([{ nama, harga, stok, foto_url }]);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal menambah barang: ' + error.message, 'error');
+      e.target.reset();
+      showToast('Barang baru berhasil ditambahkan!', 'success');
+      muatSemuaData();
+    }
+
+    function renderTabelProdukOwner() {
+      const tbody = document.getElementById('tabel-produk-owner-body');
+      if (!tbody) return;
+      const kw = (document.getElementById('search-owner-produk')?.value || '').toLowerCase();
+      const list = state.produk.filter(p => (p.nama || '').toLowerCase().includes(kw));
+
+      tbody.innerHTML = list.map(p => `
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">${p.nama}</td>
+          <td class="p-3">
+            <select id="edit-jenis-${p.id}" class="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs">
+              <option value="Non-Subsidi" ${p.jenis_barang === 'Non-Subsidi' ? 'selected' : ''}>Non-Subsidi</option>
+              <option value="Barang Subsidi" ${p.jenis_barang === 'Barang Subsidi' ? 'selected' : ''}>Barang Subsidi</option>
+              <option value="UMKM" ${p.jenis_barang === 'UMKM' ? 'selected' : ''}>UMKM</option>
+            </select>
+          </td>
+          <td class="p-3">
+            <input id="edit-harga-${p.id}" type="number" value="${p.harga}" class="w-24 px-2.5 py-1 rounded-lg border border-slate-200 font-bold" />
+          </td>
+          <td class="p-3">
+            <input id="edit-stok-${p.id}" type="number" value="${p.stok}" class="w-20 px-2.5 py-1 rounded-lg border border-slate-200 font-bold" />
+          </td>
+          <td class="p-3">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="edit-hide-${p.id}" type="checkbox" ${p.sembunyikan_katalog ? 'checked' : ''} class="w-4 h-4" />
+              <span class="text-[11px] text-slate-600">Sembunyikan (Khusus Kasir)</span>
+            </label>
+          </td>
+          <td class="p-3 text-center whitespace-nowrap space-x-1">
+            <button onclick="simpanEditProduk('${p.id}')" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] px-3 py-1.5 rounded-lg">
+              Simpan
+            </button>
+            <button onclick="hapusProduk('${p.id}')" class="text-rose-600 hover:bg-rose-50 font-bold text-[11px] px-2.5 py-1.5 rounded-lg">
+              Hapus
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function simpanEditProduk(prodId) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      const harga = Number(document.getElementById(`edit-harga-${prodId}`)?.value || 0);
+      const stok = Number(document.getElementById(`edit-stok-${prodId}`)?.value || 0);
+      const jenis_barang = document.getElementById(`edit-jenis-${prodId}`)?.value || 'Non-Subsidi';
+      const sembunyikan_katalog = Boolean(document.getElementById(`edit-hide-${prodId}`)?.checked);
+
+      let { error } = await client.from('produk').update({
+        harga,
+        stok,
+        jenis_barang,
+        sembunyikan_katalog
+      }).eq('id', prodId);
+
+      if (error) {
+        const resFallback = await client.from('produk').update({ harga, stok }).eq('id', prodId);
+        error = resFallback.error;
+      }
+
+      if (error) return showToast('Gagal menyimpan perubahan: ' + error.message, 'error');
+      showToast('Harga & stok barang berhasil diperbarui!', 'success');
+      muatSemuaData();
+    }
+
+    async function hapusProduk(prodId) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      const { error } = await client.from('produk').delete().eq('id', prodId);
+      if (error) return showToast('Gagal menghapus barang: ' + error.message, 'error');
+      showToast('Barang dihapus dari daftar.', 'success');
+      muatSemuaData();
+    }
+
+    // =========================================================================
+    // 11. DATABASE ANGGOTA & HAPUS ANGGOTA AMAN (2 LANGKAH)
+    // =========================================================================
+    function renderTabelAnggotaOwner() {
+      const tbody = document.getElementById('tabel-anggota-owner-body');
+      if (!tbody) return;
+      const kw = (document.getElementById('search-owner-anggota')?.value || '').toLowerCase();
+      const list = state.anggota.filter(a =>
+        (a.nama || '').toLowerCase().includes(kw) || (a.nik || '').includes(kw) || (a.kode_anggota || '').toLowerCase().includes(kw)
+      );
+
+      tbody.innerHTML = list.map(a => {
+        const isConfirm = state.confirmDeleteAnggotaId === String(a.id);
+        const pending = a.status === 'Menunggu Verifikasi';
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-mono font-bold">${a.kode_anggota || '-'}</td>
+            <td class="p-3 font-bold text-slate-900">${a.nama}</td>
+            <td class="p-3 font-mono">${a.nik || '-'}</td>
+            <td class="p-3 text-slate-600">${a.alamat || '-'} (${a.no_hp || '-'})</td>
+            <td class="p-3">
+              <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full ${pending ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'}">
+                ${a.status || 'Aktif'}
+              </span>
+            </td>
+            <td class="p-3 text-center whitespace-nowrap space-x-1">
+              ${pending ? `<button onclick="verifikasiAnggota('${a.id}')" class="bg-emerald-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg">Setujui</button>` : ''}
+              ${isConfirm ? `
+                <button onclick="eksekusiHapusAnggota('${a.id}')" class="bg-rose-700 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">Konfirmasi Hapus</button>
+                <button onclick="state.confirmDeleteAnggotaId=null;renderTabelAnggotaOwner()" class="bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-1 rounded-lg">Batal</button>
+              ` : `
+                <button onclick="state.confirmDeleteAnggotaId='${a.id}';renderTabelAnggotaOwner()" class="text-rose-600 hover:bg-rose-50 text-[11px] font-bold px-2.5 py-1 rounded-lg">Hapus</button>
+              `}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function verifikasiAnggota(id) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      const { error } = await client.from('anggota').update({ status: 'Aktif' }).eq('id', id);
+      if (error) return showToast('Gagal menyetujui anggota: ' + error.message, 'error');
+      showToast('Anggota telah disetujui dan aktif!', 'success');
+      muatSemuaData();
+    }
+
+    async function eksekusiHapusAnggota(id) {
+      const client = getSupabaseClient();
+      if (!client) return;
+      const { error } = await client.from('anggota').delete().eq('id', id);
+      if (error) return showToast('Gagal menghapus anggota: ' + error.message, 'error');
+      state.confirmDeleteAnggotaId = null;
+      showToast('Data anggota berhasil dihapus.', 'success');
+      muatSemuaData();
+    }
+
+    // =========================================================================
+    // 12. PENGATURAN METODE PEMBAYARAN FLEKSIBEL
+    // =========================================================================
+    function isiFormPengaturanBayar() {
+      const p = state.profil;
+      const elCash = document.getElementById('set-pay-cash');
+      if (!elCash) return;
+      elCash.checked = p.pay_cash_aktif !== false;
+      document.getElementById('set-pay-debit').checked = p.pay_debit_aktif !== false;
+      document.getElementById('set-pay-qris').checked = p.pay_qris_aktif !== false;
+      document.getElementById('set-pay-va').checked = p.pay_va_aktif !== false;
+      document.getElementById('set-qris-url').value = p.qris_image_url || '';
+      document.getElementById('set-bank-nama').value = p.bank_nama || '';
+      document.getElementById('set-bank-norek').value = p.bank_norek || '';
+      document.getElementById('set-bank-an').value = p.bank_atas_nama || '';
+
+      const prev = document.getElementById('preview-qris-owner');
+      if (prev && p.qris_image_url) {
+        prev.src = p.qris_image_url;
+        prev.classList.remove('hidden');
+      }
+    }
+
+    function renderDropdownMetodeBayar() {
+      const p = state.profil;
+      const opsi = [];
+      if (p.pay_cash_aktif !== false) opsi.push('Tunai (Cash)');
+      if (p.pay_debit_aktif !== false) opsi.push('Kartu Debit / EDC');
+      if (p.pay_qris_aktif !== false) opsi.push('QRIS Gerai');
+      if (p.pay_va_aktif !== false) opsi.push(`Transfer Bank / VA (${p.bank_nama || 'BRI'})`);
+      if (opsi.length === 0) opsi.push('Tunai (Cash)');
+
+      const html = opsi.map(o => `<option value="${o}">${o}</option>`).join('');
+      const selMember = document.getElementById('member-metode-bayar');
+      const selPos = document.getElementById('pos-metode-bayar');
+      if (selMember) selMember.innerHTML = html;
+      if (selPos) selPos.innerHTML = html;
+      tampilkanInfoBayarMember();
+    }
+
+    function uploadGambarQRIS(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        document.getElementById('set-qris-url').value = ev.target.result;
+        const prev = document.getElementById('preview-qris-owner');
+        prev.src = ev.target.result;
+        prev.classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function simpanPengaturanBayar(e) {
+      e.preventDefault();
+      const client = getSupabaseClient();
+      if (!client) return;
+
+      const payload = {
+        pay_cash_aktif: document.getElementById('set-pay-cash').checked,
+        pay_debit_aktif: document.getElementById('set-pay-debit').checked,
+        pay_qris_aktif: document.getElementById('set-pay-qris').checked,
+        pay_va_aktif: document.getElementById('set-pay-va').checked,
+        qris_image_url: document.getElementById('set-qris-url').value.trim(),
+        bank_nama: document.getElementById('set-bank-nama').value.trim(),
+        bank_norek: document.getElementById('set-bank-norek').value.trim(),
+        bank_atas_nama: document.getElementById('set-bank-an').value.trim()
+      };
+
+      state.profil = { ...state.profil, ...payload };
+      renderDropdownMetodeBayar();
+
+      if (state.profil.id) {
+        const { error } = await client.from('profil_koperasi').update(payload).eq('id', state.profil.id);
+        if (error) return showToast('Tersimpan lokal, namun gagal sinkron ke tabel profil: ' + error.message, 'error');
+      }
+      showToast('Pengaturan metode pembayaran berhasil disimpan!', 'success');
+    }
+
+    // =========================================================================
+    // 13. INISIALISASI SAAT HALAMAN DIMUAT
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('owner') === '1') {
+        bukaPortalOwner();
+      }
+      muatSemuaData();
+    });
+  </script>
+</body>
+</html>
