@@ -555,6 +555,49 @@ window.tambahProdukBaru = async (e) => {
   const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
   const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
   const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
+  const fileInput = document.getElementById(`edit-foto-${produkId}`);
+
+  const updatePayload = {
+    harga: hargaBaru,
+    stok_gudang: gudangBaru,
+    stok_display: displayBaru,
+    stok: displayBaru
+  };
+
+  // Jika Owner memilih file foto baru, upload ke Supabase Storage
+  if (fileInput?.files?.[0]) {
+    const file = fileInput.files[0];
+    const fileName = `produk-${produkId}-${Date.now()}-${file.name.replace(/\s+/g, '-')}`;
+    const { error: upErr } = await supabase.storage.from('produk-images').upload(fileName, file);
+    if (upErr) {
+      return alert('Gagal mengunggah foto baru: ' + upErr.message);
+    }
+    const { data: pub } = supabase.storage.from('produk-images').getPublicUrl(fileName);
+    updatePayload.foto_url = pub.publicUrl;
+  }
+
+  const { error } = await supabase.from('produk').update(updatePayload).eq('id', produkId);
+  if (error) return alert('Gagal memperbarui produk: ' + error.message);
+
+  alert('Data, harga, dan foto produk berhasil diperbarui!');
+  await initApp();
+};
+
+window.hapusProduk = async (produkId, namaBarang) => {
+  if (!confirm(`Yakin ingin menghapus "${namaBarang}" dari katalog?\n(Riwayat transaksi lama tetap aman tersimpan)`)) {
+    return;
+  }
+
+  const { error } = await supabase.from('produk').delete().eq('id', produkId);
+  if (error) return alert('Gagal menghapus produk: ' + error.message);
+
+  alert(`Produk "${namaBarang}" berhasil dihapus.`);
+  await initApp();
+};
+  window.simpanEditProduk = async (produkId) => {
+  const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
+  const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
+  const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
 
   const { error } = await supabase
     .from('produk')
@@ -1524,27 +1567,41 @@ function renderOwnerTabContent() {
               </tr>
             </thead>
             <tbody>
-  ${state.produk
-    .map(
-      (item) => `
-      <tr class="border-b">
-        <td class="p-2 font-semibold">${item.nama}</td>
-        <td class="p-2">${item.kategori || '-'}</td>
-        <td class="p-2">
-          <input id="edit-harga-${item.id}" type="number" value="${item.harga}" class="border rounded p-1 w-24 font-bold text-red-600" />
-        </td>
-        <td class="p-2">
-          <input id="edit-gudang-${item.id}" type="number" value="${item.stok_gudang ?? 0}" class="border rounded p-1 w-16 text-blue-700 font-bold" />
-        </td>
-        <td class="p-2 flex items-center gap-1.5">
-          <input id="edit-display-${item.id}" type="number" value="${item.stok_display ?? item.stok ?? 0}" class="border rounded p-1 w-16 text-emerald-700 font-bold" />
-          <button type="button" onclick="simpanEditProduk(${item.id})" class="bg-emerald-600 text-white px-2.5 py-1 rounded font-bold hover:bg-emerald-700">Simpan</button>
-        </td>
-      </tr>
-    `
-    )
-    .join('')}
-</tbody>
+              ${state.produk
+                .map(
+                  (item) => `
+                  <tr class="border-b align-top">
+                    <td class="p-2 space-y-1.5 min-w-[180px]">
+                      <div class="flex items-center gap-2">
+                        <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
+                        <div>
+                          <p class="font-semibold text-gray-800">${item.nama}</p>
+                          <span class="text-[10px] text-gray-500">${item.kategori || 'Umum'} • /${item.satuan}</span>
+                        </div>
+                      </div>
+                      <label class="block text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline">
+                        Ganti Foto:
+                        <input id="edit-foto-${item.id}" type="file" accept="image/*" class="block w-full text-[10px] text-gray-500 mt-0.5" />
+                      </label>
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-harga-${item.id}" type="number" value="${item.harga}" class="border rounded p-1.5 w-24 font-bold text-red-600" />
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-gudang-${item.id}" type="number" value="${item.stok_gudang ?? 0}" class="border rounded p-1.5 w-16 text-blue-700 font-bold" />
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-display-${item.id}" type="number" value="${item.stok_display ?? item.stok ?? 0}" class="border rounded p-1.5 w-16 text-emerald-700 font-bold" />
+                    </td>
+                    <td class="p-2 space-y-1.5">
+                      <button type="button" onclick="simpanEditProduk(${item.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
+                      <button type="button" onclick="hapusProduk(${item.id}, '${item.nama.replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2.5 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
+                    </td>
+                  </tr>
+                `
+                )
+                .join('')}
+            </tbody>
           </table>
         </div>
       </div>
