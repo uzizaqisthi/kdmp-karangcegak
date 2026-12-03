@@ -2,8 +2,13 @@ import { supabase, formatRupiah } from './config.js';
 import { downloadCardPNG } from './card-studio.js';
 import { downloadExcelKeuangan, downloadExcelAnggota } from './excel-export.js';
 
+// Deteksi apakah dibuka lewat jalur khusus /owner
+const isOwnerPortal = () => window.location.pathname.toLowerCase().startsWith('/owner');
+
 let state = {
   role: 'guest', // 'guest' | 'member' | 'owner'
+  ownerViewMode: 'owner', // 'owner' | 'preview_guest' | 'preview_member'
+  previewMemberId: null,
   currentUser: null,
   activeTab: 'katalog',
   profil: {},
@@ -71,7 +76,7 @@ export async function initApp() {
 }
 
 // ============================================================================
-// NAVIGASI & AUTENTIKASI
+// NAVIGASI, AUTENTIKASI & PENGALIH MODE OWNER
 // ============================================================================
 window.setTab = (tabName) => {
   state.activeTab = tabName;
@@ -88,17 +93,57 @@ window.setSearchQuery = (val) => {
   renderAll();
 };
 
-window.loginKDMP = () => {
+window.switchOwnerView = (mode, memberId = null) => {
+  if (state.role !== 'owner') return;
+  state.ownerViewMode = mode;
+  state.keranjang = [];
+
+  if (mode === 'owner') {
+    state.currentUser = { nama: 'Pengurus / Owner KDMP' };
+    state.activeTab = 'owner_pesanan';
+  } else if (mode === 'preview_guest') {
+    state.currentUser = null;
+    state.activeTab = 'katalog';
+  } else if (mode === 'preview_member') {
+    const target = state.anggota.find((a) => a.id === Number(memberId)) || state.anggota[0];
+    if (!target) {
+      alert('Belum ada data anggota untuk disimulasikan.');
+      state.ownerViewMode = 'owner';
+      return;
+    }
+    state.previewMemberId = target.id;
+    state.currentUser = target;
+    state.activeTab = 'katalog';
+  }
+  renderAll();
+};
+
+// Login khusus halaman /owner
+window.loginOwnerPortal = (e) => {
+  e.preventDefault();
+  const userInput = document.getElementById('owner-user').value.trim();
+  const passInput = document.getElementById('owner-pass').value.trim();
+  const validPass = state.profil.password_owner || 'admin123';
+
+  if (userInput.toLowerCase() === 'owner' && passInput === validPass) {
+    state.role = 'owner';
+    state.ownerViewMode = 'owner';
+    state.currentUser = { nama: 'Pengurus / Owner KDMP' };
+    state.activeTab = 'owner_pesanan';
+    renderAll();
+  } else {
+    alert('Username atau Password Pengurus / Owner salah.');
+  }
+};
+
+// Login khusus halaman publik (Hanya Member/Anggota, menolak akun Owner)
+window.loginMemberPublic = () => {
   const idInput = document.getElementById('login-id')?.value.trim();
   const passInput = document.getElementById('login-pass')?.value.trim();
   if (!idInput || !passInput) return alert('Masukkan Nomor Anggota / HP dan Password.');
 
-  if (idInput.toLowerCase() === 'owner' && passInput === (state.profil.password_owner || 'admin123')) {
-    state.role = 'owner';
-    state.currentUser = { nama: 'Pengurus / Owner KDMP' };
-    state.activeTab = 'owner_pesanan';
-    renderAll();
-    return;
+  if (idInput.toLowerCase() === 'owner') {
+    return alert('Halaman ini khusus Anggota. Pengurus silakan masuk melalui link khusus /owner.');
   }
 
   const found = state.anggota.find(
@@ -118,6 +163,7 @@ window.loginKDMP = () => {
 
 window.logoutKDMP = () => {
   state.role = 'guest';
+  state.ownerViewMode = 'owner';
   state.currentUser = null;
   state.keranjang = [];
   state.kasirCart = [];
@@ -126,7 +172,7 @@ window.logoutKDMP = () => {
 };
 
 // ============================================================================
-// AKSI TAMU (PENDAFTARAN MANDIRI CALON ANGGOTA)
+// AKSI TAMU & ANGGOTA
 // ============================================================================
 window.submitCalonAnggota = async (e) => {
   e.preventDefault();
@@ -154,11 +200,11 @@ window.submitCalonAnggota = async (e) => {
   await initApp();
 };
 
-// ============================================================================
-// AKSI ANGGOTA (KERANJANG, CHECKOUT, TUKAR POIN)
-// ============================================================================
+const isActingAsMember = () =>
+  state.role === 'member' || (state.role === 'owner' && state.ownerViewMode === 'preview_member');
+
 window.tambahKeranjang = (produkId) => {
-  if (state.role !== 'member') {
+  if (!isActingAsMember()) {
     return alert('Silakan masuk menggunakan akun Anggota KDMP terlebih dahulu untuk memesan barang.');
   }
   const item = state.produk.find((p) => p.id === produkId);
@@ -194,6 +240,7 @@ window.ubahQtyKeranjang = (produkId, delta) => {
 
 window.checkoutMember = async (e) => {
   e.preventDefault();
+  if (!isActingAsMember() || !state.currentUser) return;
   if (state.keranjang.length === 0) return alert('Keranjang belanja masih kosong.');
 
   const metodeAmbil = document.getElementById('co-metode-ambil').value;
@@ -256,7 +303,6 @@ window.checkoutMember = async (e) => {
 
   if (error) return alert('Gagal membuat pesanan: ' + error.message);
 
-  // Potong stok display & saldo poin jika dipakai
   for (const item of state.keranjang) {
     const sisaDisplay = Math.max(0, (item.stok_display ?? item.stok ?? 0) - item.qty);
     await supabase.from('produk').update({ stok_display: sisaDisplay, stok: sisaDisplay }).eq('id', item.id);
@@ -312,7 +358,7 @@ window.tukarHadiahMember = async (hadiahId) => {
 };
 
 // ============================================================================
-// AKSI OWNER (PESANAN, KASIR, PRODUK, OPNAME, ANGGOTA, PROFIL, POIN)
+// AKSI OWNER
 // ============================================================================
 window.updateStatusPesanan = async (pesananId, statusBaru) => {
   const pesanan = state.pesanan.find((p) => p.id === pesananId);
@@ -329,7 +375,6 @@ window.updateStatusPesanan = async (pesananId, statusBaru) => {
 
   if (error) return alert('Gagal memperbarui status: ' + error.message);
 
-  // Tambahkan poin reward saat pesanan selesai
   if (statusBaru === 'selesai' && pesanan.nomor_anggota && (pesanan.poin_didapat || 0) > 0) {
     const member = state.anggota.find((a) => a.nomor_anggota === pesanan.nomor_anggota);
     if (member) {
@@ -664,64 +709,135 @@ window.eksporKeuangan = () => {
 };
 
 // ============================================================================
-// RENDER UI UTAMA BERDASARKAN ROLE (TAMU | MEMBER | OWNER)
+// BAR PENGALIH TAMPILAN KHUSUS OWNER (OWNER <-> TAMU <-> MEMBER)
+// ============================================================================
+function renderOwnerSwitcherBar() {
+  if (state.role !== 'owner') return '';
+  return `
+    <div class="bg-gray-900 text-white px-4 py-2 text-xs border-b border-gray-700">
+      <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="bg-amber-400 text-gray-900 font-extrabold px-2 py-0.5 rounded text-[10px]">PORTAL OWNER</span>
+          <span class="text-gray-300 hidden sm:inline">Ganti tampilan layar:</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button onclick="switchOwnerView('owner')" class="px-2.5 py-1 rounded font-semibold ${
+            state.ownerViewMode === 'owner' ? 'bg-red-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+          }">Dashboard Owner</button>
+          <button onclick="switchOwnerView('preview_guest')" class="px-2.5 py-1 rounded font-semibold ${
+            state.ownerViewMode === 'preview_guest' ? 'bg-emerald-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+          }">Lihat Tampilan Tamu</button>
+          <div class="flex items-center gap-1 bg-gray-800 rounded px-2 py-0.5">
+            <span class="text-[11px] text-gray-400">Simulasi Member:</span>
+            <select onchange="switchOwnerView('preview_member', this.value)" class="bg-gray-800 text-white text-xs font-semibold focus:outline-none py-0.5">
+              <option value="">-- Pilih Anggota --</option>
+              ${state.anggota
+                .map(
+                  (a) =>
+                    `<option value="${a.id}" ${
+                      state.ownerViewMode === 'preview_member' && state.previewMemberId === a.id ? 'selected' : ''
+                    }>${a.nama} (${a.nomor_anggota})</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// RENDER UTAMA BERDASARKAN URL (/owner VS PUBLIK)
 // ============================================================================
 function renderAll() {
   const app = document.getElementById('app-root');
   const p = state.profil;
 
-  // 1. TAMPILAN OWNER (ISOLASI PENUH)
-  if (state.role === 'owner') {
-    const pendingPesanan = state.pesanan.filter((x) => x.status === 'menunggu_konfirmasi').length;
-    const pendingCalon = state.calonAnggota.filter((x) => x.status === 'menunggu').length;
-
-    app.innerHTML = `
-      <header class="bg-red-700 text-white shadow sticky top-0 z-30">
-        <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
-          <div>
-            <h1 class="font-bold text-base md:text-lg">Dashboard Pengurus — ${p.nama_gerai || 'KDMP Karangcegak'}</h1>
-            <p class="text-xs text-red-100">Mode Owner Terisolasi • Data Tersinkronisasi</p>
-          </div>
-          <button onclick="logoutKDMP()" class="bg-white text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-red-50">Keluar Owner</button>
+  // A. JIKA DIAKSES LEWAT LINK KHUSUS /owner
+  if (isOwnerPortal()) {
+    // Jika belum login sebagai Owner, tampilkan layar login khusus Pengurus
+    if (state.role !== 'owner') {
+      app.innerHTML = `
+        <div class="min-h-screen bg-gray-100 flex items-center justify-center p-4">
+          <form onsubmit="loginOwnerPortal(event)" class="bg-white max-w-sm w-full p-6 rounded-2xl shadow-md border space-y-4">
+            <div class="text-center space-y-1">
+              <span class="bg-red-600 text-white text-xs font-extrabold px-2.5 py-1 rounded">KHUSUS PENGURUS</span>
+              <h1 class="font-bold text-lg text-gray-800 pt-1">Portal Owner KDMP Karangcegak</h1>
+              <p class="text-xs text-gray-500">Masuk untuk mengelola gerai, kasir, stok, anggota, dan keuangan.</p>
+            </div>
+            <div>
+              <label class="text-xs text-gray-600 font-semibold">Username Pengurus</label>
+              <input id="owner-user" placeholder="Ketik: owner" class="w-full border rounded-xl p-2.5 text-sm mt-1" required />
+            </div>
+            <div>
+              <label class="text-xs text-gray-600 font-semibold">Password Owner</label>
+              <input id="owner-pass" type="password" placeholder="Masukkan password pengurus" class="w-full border rounded-xl p-2.5 text-sm mt-1" required />
+            </div>
+            <button type="submit" class="w-full bg-red-600 text-white py-2.5 rounded-xl font-bold text-sm hover:bg-red-700">Masuk ke Portal Owner</button>
+            <div class="text-center pt-1">
+              <a href="/" class="text-xs text-gray-400 hover:text-gray-600">&larr; Kembali ke Halaman Utama Warga</a>
+            </div>
+          </form>
         </div>
-        <nav class="bg-red-800 px-4 overflow-x-auto">
-          <div class="max-w-6xl mx-auto flex gap-1 text-xs font-medium py-1.5 whitespace-nowrap">
-            ${[
-              ['owner_pesanan', `Pesanan Online (${pendingPesanan})`],
-              ['owner_kasir', 'Kasir & Catat Transaksi'],
-              ['owner_produk', 'Stok & Produk'],
-              ['owner_opname', 'Stock Opname'],
-              ['owner_anggota', `Anggota & Kartu (${state.anggota.length})`],
-              ['owner_pengaturan', 'Profil, Jam & Poin'],
-              ['owner_keuangan', 'Laporan Keuangan']
-            ]
-              .map(
-                ([id, label]) => `
-                <button onclick="setTab('${id}')" class="px-3 py-1.5 rounded-lg transition ${
-                  state.activeTab === id ? 'bg-white text-red-800 font-bold' : 'text-red-100 hover:bg-red-700'
-                }">${label}</button>
-              `
-              )
-              .join('')}
-          </div>
-        </nav>
-      </header>
+      `;
+      return;
+    }
 
-      <main class="max-w-6xl mx-auto p-4 space-y-6">
-        ${renderOwnerTabContent()}
-      </main>
-    `;
-    return;
+    // Jika Owner sedang memilih mode "Dashboard Owner"
+    if (state.ownerViewMode === 'owner') {
+      const pendingPesanan = state.pesanan.filter((x) => x.status === 'menunggu_konfirmasi').length;
+      app.innerHTML = `
+        ${renderOwnerSwitcherBar()}
+        <header class="bg-red-700 text-white shadow sticky top-0 z-30">
+          <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h1 class="font-bold text-base md:text-lg">Dashboard Pengurus — ${p.nama_gerai || 'KDMP Karangcegak'}</h1>
+              <p class="text-xs text-red-100">Jalur Khusus Pengurus (/owner)</p>
+            </div>
+            <button onclick="logoutKDMP()" class="bg-white text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-red-50">Keluar Owner</button>
+          </div>
+          <nav class="bg-red-800 px-4 overflow-x-auto">
+            <div class="max-w-6xl mx-auto flex gap-1 text-xs font-medium py-1.5 whitespace-nowrap">
+              ${[
+                ['owner_pesanan', `Pesanan Online (${pendingPesanan})`],
+                ['owner_kasir', 'Kasir & Catat Transaksi'],
+                ['owner_produk', 'Stok & Produk'],
+                ['owner_opname', 'Stock Opname'],
+                ['owner_anggota', `Anggota & Kartu (${state.anggota.length})`],
+                ['owner_pengaturan', 'Profil, Jam & Poin'],
+                ['owner_keuangan', 'Laporan Keuangan']
+              ]
+                .map(
+                  ([id, label]) => `
+                  <button onclick="setTab('${id}')" class="px-3 py-1.5 rounded-lg transition ${
+                    state.activeTab === id ? 'bg-white text-red-800 font-bold' : 'text-red-100 hover:bg-red-700'
+                  }">${label}</button>
+                `
+                )
+                .join('')}
+            </div>
+          </nav>
+        </header>
+
+        <main class="max-w-6xl mx-auto p-4 space-y-6">
+          ${renderOwnerTabContent()}
+        </main>
+      `;
+      return;
+    }
   }
 
-  // 2. TAMPILAN TAMU & MEMBER (MENU OWNER TIDAK PERNAH DIRENDER)
+  // B. TAMPILAN PUBLIK (TAMU & MEMBER) — JALAN DI LINK UTAMA MAUPUN SAAT OWNER PREVIEW
+  const effectiveMember = isActingAsMember();
   const jumlahKeranjang = state.keranjang.reduce((s, i) => s + i.qty, 0);
   const notifPesananMember =
-    state.role === 'member'
+    effectiveMember && state.currentUser
       ? state.pesanan.filter((x) => x.nomor_anggota === state.currentUser.nomor_anggota && x.unread_member).length
       : 0;
 
   app.innerHTML = `
+    ${renderOwnerSwitcherBar()}
     <header class="bg-red-600 text-white shadow sticky top-0 z-30">
       <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
         <div>
@@ -733,15 +849,21 @@ function renderAll() {
         </div>
 
         ${
-          state.role === 'member'
+          effectiveMember && state.currentUser
             ? `<div class="flex items-center gap-2">
                  <span class="bg-red-800 px-3 py-1 rounded-full text-xs font-semibold">${state.currentUser.nama} • ${state.currentUser.poin || 0} Poin</span>
-                 <button onclick="logoutKDMP()" class="bg-white text-red-600 px-3 py-1.5 rounded-lg text-xs font-bold">Keluar</button>
+                 ${
+                   state.role === 'member'
+                     ? `<button onclick="logoutKDMP()" class="bg-white text-red-600 px-3 py-1.5 rounded-lg text-xs font-bold">Keluar</button>`
+                     : ''
+                 }
                </div>`
+            : state.role === 'owner'
+            ? `<span class="bg-emerald-800 px-3 py-1 rounded-full text-xs font-semibold">Mode Pratinjau Tamu</span>`
             : `<div class="flex flex-wrap gap-1.5">
                  <input id="login-id" placeholder="No. Anggota / HP" class="text-gray-800 px-2.5 py-1.5 rounded text-xs w-36" />
                  <input id="login-pass" type="password" placeholder="Password" class="text-gray-800 px-2.5 py-1.5 rounded text-xs w-28" />
-                 <button onclick="loginKDMP()" class="bg-amber-400 text-gray-900 px-3 py-1.5 rounded text-xs font-bold hover:bg-amber-300">Masuk</button>
+                 <button onclick="loginMemberPublic()" class="bg-amber-400 text-gray-900 px-3 py-1.5 rounded text-xs font-bold hover:bg-amber-300">Masuk Anggota</button>
                </div>`
         }
       </div>
@@ -751,7 +873,7 @@ function renderAll() {
           <button onclick="setTab('katalog')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'katalog' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Katalog Produk</button>
           <button onclick="setTab('profil_kdmp')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'profil_kdmp' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Profil & Anggota Kopdes (${state.anggota.length})</button>
           ${
-            state.role === 'guest'
+            !effectiveMember
               ? `<button onclick="setTab('daftar_anggota')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'daftar_anggota' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Daftar Jadi Anggota</button>`
               : `<button onclick="setTab('kartu_poin')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'kartu_poin' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Kartu Virtual & Tukar Poin</button>
                  <button onclick="setTab('keranjang')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'keranjang' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Keranjang (${jumlahKeranjang})</button>
@@ -762,7 +884,7 @@ function renderAll() {
     </header>
 
     <main class="max-w-5xl mx-auto p-4 space-y-6">
-      ${renderPublicOrMemberTab()}
+      ${renderPublicOrMemberTab(effectiveMember)}
     </main>
 
     <footer class="bg-white border-t mt-12 py-6 px-4 text-center text-xs text-gray-500">
@@ -775,7 +897,7 @@ function renderAll() {
 // ============================================================================
 // KONTEN TAB TAMU & MEMBER
 // ============================================================================
-function renderPublicOrMemberTab() {
+function renderPublicOrMemberTab(effectiveMember) {
   const p = state.profil;
 
   if (state.activeTab === 'profil_kdmp') {
@@ -833,7 +955,7 @@ function renderPublicOrMemberTab() {
     `;
   }
 
-  if (state.activeTab === 'kartu_poin' && state.role === 'member') {
+  if (state.activeTab === 'kartu_poin' && effectiveMember && state.currentUser) {
     const u = state.currentUser;
     return `
       <div class="grid md:grid-cols-2 gap-6 items-start">
@@ -880,7 +1002,7 @@ function renderPublicOrMemberTab() {
     `;
   }
 
-  if (state.activeTab === 'keranjang' && state.role === 'member') {
+  if (state.activeTab === 'keranjang' && effectiveMember && state.currentUser) {
     const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidi = state.keranjang.some((k) => k.is_subsidi || k.kategori === 'Subsidi');
 
@@ -955,7 +1077,7 @@ function renderPublicOrMemberTab() {
     `;
   }
 
-  if (state.activeTab === 'pesanan_saya' && state.role === 'member') {
+  if (state.activeTab === 'pesanan_saya' && effectiveMember && state.currentUser) {
     const myOrders = state.pesanan.filter((x) => x.nomor_anggota === state.currentUser.nomor_anggota);
     return `
       <section class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">
@@ -1027,7 +1149,7 @@ function renderPublicOrMemberTab() {
                   <p class="font-bold text-red-600 text-sm">${formatRupiah(item.harga)} <span class="text-xs text-gray-400 font-normal">/ ${item.satuan}</span></p>
                   <p class="text-[11px] text-gray-500 mt-0.5">Stok Display: ${stok}</p>
                   ${
-                    state.role === 'member'
+                    effectiveMember
                       ? `<button onclick="tambahKeranjang(${item.id})" ${stok <= 0 ? 'disabled' : ''} class="mt-2 w-full py-1.5 rounded-lg text-xs font-bold ${
                           stok > 0 ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                         }">${stok > 0 ? '+ Keranjang' : 'Stok Habis'}</button>`
