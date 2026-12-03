@@ -16,25 +16,8 @@ const JENIS_BARANG_LIST = [
 // Logo Vektor Kopdes Merah Putih Karangcegak untuk Header
 function renderLogoKopdes(sizeClass = 'w-10 h-10') {
   return `
-    <div class="${sizeClass} bg-white rounded-xl p-1 shadow-sm border border-red-200 flex items-center justify-center shrink-0">
-      <svg viewBox="0 0 120 120" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-        <!-- Bendera Merah Putih -->
-        <path d="M40 8 Q50 5 58 8 L58 17 Q50 14 40 17 Z" fill="#dc2626"/>
-        <path d="M40 17 Q50 14 58 17 L58 25 Q50 22 40 25 Z" fill="#ffffff" stroke="#9ca3af" stroke-width="1"/>
-        <rect x="57" y="6" width="3" height="24" rx="1.5" fill="#dc2626"/>
-        <!-- Atap & Dinding Rumah Merah -->
-        <path d="M12 52 L60 24 L60 72 L53 72 L53 36 L22 54 L22 86 L104 86 A4 4 0 0 1 104 94 L14 94 L14 56 Z" fill="#dc2626"/>
-        <!-- Jendela 4 Kotak -->
-        <rect x="31" y="54" width="7" height="7" fill="#374151"/>
-        <rect x="40" y="54" width="7" height="7" fill="#374151"/>
-        <rect x="31" y="63" width="7" height="7" fill="#374151"/>
-        <rect x="40" y="63" width="7" height="7" fill="#374151"/>
-        <!-- Teks KOP DES KEL -->
-        <text x="65" y="45" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">KOP</text>
-        <text x="65" y="61" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">DES</text>
-        <text x="65" y="77" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">KEL</text>
-        <text x="14" y="109" font-family="Arial, sans-serif" font-weight="900" font-size="11.5" fill="#1f2937">MERAH PUTIH</text>
-      </svg>
+    <div class="${sizeClass} bg-white rounded-xl p-1 shadow-sm border border-red-200 flex items-center justify-center shrink-0 overflow-hidden">
+      <img src="/logo-kdmp.jpg.jpe" alt="Logo KDMP Karangcegak" class="w-full h-full object-contain" />
     </div>
   `;
 }
