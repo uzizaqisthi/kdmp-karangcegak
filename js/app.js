@@ -49,7 +49,10 @@ let state = {
   searchAnggota: '',
   sortAnggota: 'nomor_asc',
   kasirTipePembeli: 'member',
-  editingAnggotaId: null
+  editingAnggotaId: null,
+  editingPengeluaranId: null,
+  editingPemasukanId: null,
+  filterBulanKeuangan: ''
 };
 
 // Helper gambar untuk Canvas & PDF (Logo & QR)
@@ -119,7 +122,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   canvas.height = includeBack ? cardH * 2 + gap + pad * 2 : cardH + pad * 2;
   const ctx = canvas.getContext('2d');
 
-  // Latar belakang kanvas luar
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -140,20 +142,16 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(fx, fy, cardW, cardH);
 
-  // Header Merah
   ctx.fillStyle = '#b91c1c';
   ctx.fillRect(fx, fy, cardW, 162);
 
-  // Garis Emas
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(fx, fy + 162, cardW, 12);
 
-  // Bingkai Emas Sisi Depan
   ctx.strokeStyle = '#d97706';
   ctx.lineWidth = 8;
   ctx.strokeRect(fx + 4, fy + 4, cardW - 8, cardH - 8);
 
-  // Kotak Logo Putih
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.roundRect(fx + 38, fy + 24, 114, 114, 16);
@@ -167,7 +165,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
     ctx.fillText('KDMP', fx + 55, fy + 90);
   }
 
-  // Teks Header Depan
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 29px Arial, sans-serif';
   ctx.fillText(namaGerai.toUpperCase(), fx + 172, fy + 74);
@@ -176,7 +173,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   ctx.font = 'bold 20px Arial, sans-serif';
   ctx.fillText('KARTU TANDA ANGGOTA & LOYALTY MEMBER RESMI', fx + 172, fy + 114);
 
-  // Data Anggota
   ctx.fillStyle = '#6b7280';
   ctx.font = 'bold 17px Arial, sans-serif';
   ctx.fillText('NOMOR ANGGOTA', fx + 46, fy + 228);
@@ -205,7 +201,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   ctx.font = 'bold 19px Arial, sans-serif';
   ctx.fillText('Desa Karangcegak, Kec. Sumbang, Kab. Banyumas', fx + 46, fy + 582);
 
-  // Kotak QR Code
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#fca5a5';
   ctx.lineWidth = 4;
@@ -584,7 +579,6 @@ window.downloadPricelistReadyStock = () => {
   URL.revokeObjectURL(url);
 };
 
-// Download Pricelist Ready Stock Versi PDF dengan Logo KDMP di Kop Dokumen
 window.downloadPricelistPDF = async () => {
   const readyItems = getReadyStockSorted();
   if (readyItems.length === 0) {
@@ -627,7 +621,6 @@ window.downloadPricelistPDF = async () => {
       'Jalan Raya Karangcegak - Silado RT.006/RW.001, Desa Karangcegak, Kec. Sumbang, Kab. Banyumas, Jawa Tengah | Kode Pos 53183'
     } | Dicetak: ${tanggalCetak}`;
 
-    // Tempatkan Logo KDMP di kiri atas kop jika tersedia
     let textStartX = 14;
     let textMaxW = 182;
     if (logoDataUrl) {
@@ -636,7 +629,6 @@ window.downloadPricelistPDF = async () => {
       textMaxW = 163;
     }
 
-    // Header Kop Dokumen
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(185, 28, 28);
@@ -652,7 +644,6 @@ window.downloadPricelistPDF = async () => {
 
     const startY = Math.max(logoDataUrl ? 31 : 26, afterTitleY + alamatLines.length * 4 + 3);
 
-    // Baris Tabel (6 Kolom Persis Sama dengan Excel)
     const tableBody = readyItems.map((item, idx) => [
       idx + 1,
       item.nama,
@@ -814,6 +805,11 @@ window.setSortAnggota = (val) => {
 
 window.setKasirTipePembeli = (tipe) => {
   state.kasirTipePembeli = tipe;
+  renderAll();
+};
+
+window.setFilterBulanKeuangan = (val) => {
+  state.filterBulanKeuangan = val;
   renderAll();
 };
 
@@ -1257,7 +1253,6 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
   });
 };
 
-// Sinkronisasi Foto Struk Cetak & Layar Detail Transaksi POS Agrinas
 window.bacaStrukAgrinas = async (inputEl) => {
   const file = inputEl?.files?.[0];
   if (!file) return;
@@ -1834,6 +1829,9 @@ window.hapusHadiahPoin = async (id) => {
   await initApp();
 };
 
+// ============================================================================
+// PENGELOLAAN LAPORAN KEUANGAN (TAMBAH, EDIT & HAPUS LANGSUNG DI DASHBOARD)
+// ============================================================================
 window.tambahPengeluaran = async (e) => {
   e.preventDefault();
   const payload = {
@@ -1848,46 +1846,162 @@ window.tambahPengeluaran = async (e) => {
   await initApp();
 };
 
+window.mulaiEditPengeluaran = (id) => {
+  state.editingPengeluaranId = id;
+  state.editingPemasukanId = null;
+  renderAll();
+};
+
+window.batalEditPengeluaran = () => {
+  state.editingPengeluaranId = null;
+  renderAll();
+};
+
+window.simpanEditPengeluaran = async (id) => {
+  const tgl = document.getElementById(`edit-out-tgl-${id}`)?.value;
+  const kat = document.getElementById(`edit-out-kat-${id}`)?.value.trim();
+  const ket = document.getElementById(`edit-out-ket-${id}`)?.value.trim();
+  const nom = Number(document.getElementById(`edit-out-nom-${id}`)?.value || 0);
+
+  if (!kat || nom <= 0) return alert('Kategori dan nominal pengeluaran harus diisi dengan benar.');
+
+  const { error } = await supabase
+    .from('pengeluaran_operasional')
+    .update({
+      tanggal: tgl,
+      kategori: kat,
+      keterangan: ket,
+      nominal: nom
+    })
+    .eq('id', id);
+
+  if (error) return alert('Gagal menyimpan perubahan pengeluaran: ' + error.message);
+
+  state.editingPengeluaranId = null;
+  alert('Catatan pengeluaran berhasil diperbarui!');
+  await initApp();
+};
+
+window.hapusPengeluaran = async (id, kategori) => {
+  if (!confirm(`Yakin ingin menghapus catatan pengeluaran "${kategori}" ini dari pembukuan?`)) return;
+
+  const { error } = await supabase.from('pengeluaran_operasional').delete().eq('id', id);
+  if (error) return alert('Gagal menghapus pengeluaran: ' + error.message);
+
+  await initApp();
+};
+
+window.mulaiEditPemasukan = (pesananId) => {
+  state.editingPemasukanId = pesananId;
+  state.editingPengeluaranId = null;
+  renderAll();
+};
+
+window.batalEditPemasukan = () => {
+  state.editingPemasukanId = null;
+  renderAll();
+};
+
+window.simpanEditPemasukan = async (pesananId) => {
+  const namaPembeli = document.getElementById(`edit-in-nama-${pesananId}`)?.value.trim();
+  const totalBaru = Number(document.getElementById(`edit-in-total-${pesananId}`)?.value || 0);
+  const metodeBaru = document.getElementById(`edit-in-metode-${pesananId}`)?.value;
+  const nikBaru = document.getElementById(`edit-in-nik-${pesananId}`)?.value.trim();
+  const refBaru = document.getElementById(`edit-in-ref-${pesananId}`)?.value.trim();
+
+  if (!namaPembeli || totalBaru < 0) return alert('Nama pembeli dan nominal transaksi tidak valid.');
+
+  const { error } = await supabase
+    .from('pesanan')
+    .update({
+      nama_anggota: namaPembeli,
+      total_harga: totalBaru,
+      metode_bayar: metodeBaru,
+      nik_pembeli: nikBaru || null,
+      ref_agrinas: refBaru || null
+    })
+    .eq('id', pesananId);
+
+  if (error) return alert('Gagal memperbarui transaksi pemasukan: ' + error.message);
+
+  state.editingPemasukanId = null;
+  alert('Catatan transaksi pemasukan berhasil diperbarui!');
+  await initApp();
+};
+
+window.hapusPemasukan = async (pesananId, namaPembeli) => {
+  if (
+    !confirm(
+      `Yakin ingin menghapus transaksi "${namaPembeli}" dari laporan keuangan?\n(Gunakan jika transaksi tercatat ganda atau batal)`
+    )
+  ) {
+    return;
+  }
+
+  const { error } = await supabase.from('pesanan').delete().eq('id', pesananId);
+  if (error) return alert('Gagal menghapus transaksi: ' + error.message);
+
+  await initApp();
+};
+
 window.eksporAnggota = () => downloadExcelAnggota(sortListAnggota(state.anggota, state.sortAnggota));
 
 window.eksporKeuangan = () => {
+  const bulanFilter = state.filterBulanKeuangan;
   const rows = [];
+
   state.pesanan
-    .filter((p) => p.status === 'selesai')
+    .filter((p) => p.status === 'selesai' && (!bulanFilter || (p.created_at || '').startsWith(bulanFilter)))
     .forEach((p) => {
       const items = Array.isArray(p.daftar_barang) ? p.daftar_barang : [];
-      items.forEach((it) => {
+      if (items.length === 0) {
         rows.push({
           tanggal: (p.created_at || '').slice(0, 10),
-          nama_barang: it.nama,
-          qty: it.qty,
-          satuan: it.satuan || 'Pcs',
-          harga_satuan: it.harga,
-          debet: it.qty * it.harga,
+          nama_barang: 'Transaksi Penjualan Gerai',
+          qty: 1,
+          satuan: 'Paket',
+          harga_satuan: p.total_harga,
+          debet: p.total_harga,
           kredit: 0,
           metode_bayar: p.metode_bayar || 'Tunai',
-          keterangan: `${p.nama_anggota || 'Umum'} (${p.nomor_anggota || 'TAMU-UMUM'})${
-            p.nik_pembeli ? ` - NIK: ${p.nik_pembeli}` : ''
-          }`
+          keterangan: `${p.nama_anggota || 'Umum'} (${p.nomor_anggota || 'TAMU-UMUM'})`
         });
+      } else {
+        items.forEach((it) => {
+          rows.push({
+            tanggal: (p.created_at || '').slice(0, 10),
+            nama_barang: it.nama,
+            qty: it.qty,
+            satuan: it.satuan || 'Pcs',
+            harga_satuan: it.harga,
+            debet: it.qty * it.harga,
+            kredit: 0,
+            metode_bayar: p.metode_bayar || 'Tunai',
+            keterangan: `${p.nama_anggota || 'Umum'} (${p.nomor_anggota || 'TAMU-UMUM'})${
+              p.nik_pembeli ? ` - NIK: ${p.nik_pembeli}` : ''
+            }`
+          });
+        });
+      }
+    });
+
+  state.pengeluaran
+    .filter((k) => !bulanFilter || (k.tanggal || '').startsWith(bulanFilter))
+    .forEach((k) => {
+      rows.push({
+        tanggal: k.tanggal,
+        nama_barang: `[Pengeluaran] ${k.kategori}`,
+        qty: 1,
+        satuan: 'Paket',
+        harga_satuan: k.nominal,
+        debet: 0,
+        kredit: k.nominal,
+        metode_bayar: 'Kas Tunai',
+        keterangan: k.keterangan || '-'
       });
     });
 
-  state.pengeluaran.forEach((k) => {
-    rows.push({
-      tanggal: k.tanggal,
-      nama_barang: `[Pengeluaran] ${k.kategori}`,
-      qty: 1,
-      satuan: 'Paket',
-      harga_satuan: k.nominal,
-      debet: 0,
-      kredit: k.nominal,
-      metode_bayar: 'Kas Tunai',
-      keterangan: k.keterangan || '-'
-    });
-  });
-
-  downloadExcelKeuangan(rows, new Date().toISOString().slice(0, 7));
+  downloadExcelKeuangan(rows, bulanFilter || 'Semua-Periode');
 };
 
 // ============================================================================
@@ -2314,7 +2428,7 @@ function renderPublicOrMemberTab(effectiveMember) {
               <span>${formatRupiah(subtotal)}</span>
             </div>
             <div class="flex justify-between text-gray-600">
-              <span>Ongkos Kirir Kurir Desa:</span>
+              <span>Ongkos Kirim Kurir Desa:</span>
               <span id="ringkasan-ongkir">Gratis (Rp 0)</span>
             </div>
             <div class="flex justify-between text-gray-600">
@@ -3125,12 +3239,35 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 7. LAPORAN KEUANGAN
-  const totalMasuk = state.pesanan.filter((x) => x.status === 'selesai').reduce((s, x) => s + Number(x.total_harga || 0), 0);
-  const totalKeluar = state.pengeluaran.reduce((s, x) => s + Number(x.nominal || 0), 0);
+  // 7. LAPORAN KEUANGAN (BISA EDIT & HAPUS LANGSUNG DI DASHBOARD)
+  const bulanFilter = state.filterBulanKeuangan;
+  const pemasukanList = state.pesanan.filter(
+    (x) => x.status === 'selesai' && (!bulanFilter || (x.created_at || '').startsWith(bulanFilter))
+  );
+  const pengeluaranList = state.pengeluaran.filter(
+    (x) => !bulanFilter || (x.tanggal || '').startsWith(bulanFilter)
+  );
+
+  const totalMasuk = pemasukanList.reduce((s, x) => s + Number(x.total_harga || 0), 0);
+  const totalKeluar = pengeluaranList.reduce((s, x) => s + Number(x.nominal || 0), 0);
 
   return `
     <div class="space-y-6">
+      <div class="bg-white p-4 rounded-2xl border shadow-sm flex flex-wrap justify-between items-center gap-3">
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-bold text-gray-700">Filter Bulan Pembukuan:</label>
+          <input type="month" value="${bulanFilter}" onchange="setFilterBulanKeuangan(this.value)" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white" />
+          ${
+            bulanFilter
+              ? `<button onclick="setFilterBulanKeuangan('')" class="text-xs text-red-600 font-semibold underline">Semua Bulan</button>`
+              : ''
+          }
+        </div>
+        <button onclick="eksporKeuangan()" class="bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-emerald-700">
+          Download Laporan Excel (.xls)
+        </button>
+      </div>
+
       <div class="grid sm:grid-cols-3 gap-4">
         <div class="bg-white p-4 rounded-2xl border shadow-sm">
           <p class="text-xs text-gray-500">Total Pemasukan (Debet)</p>
@@ -3140,24 +3277,155 @@ function renderOwnerTabContent() {
           <p class="text-xs text-gray-500">Total Pengeluaran (Kredit)</p>
           <p class="text-lg font-bold text-red-600 mt-1">${formatRupiah(totalKeluar)}</p>
         </div>
-        <div class="bg-white p-4 rounded-2xl border shadow-sm flex flex-col justify-between">
-          <div>
-            <p class="text-xs text-gray-500">Saldo Bersih Operasional</p>
-            <p class="text-lg font-bold text-gray-800 mt-1">${formatRupiah(totalMasuk - totalKeluar)}</p>
-          </div>
-          <button onclick="eksporKeuangan()" class="mt-2 bg-blue-600 text-white py-1.5 rounded-lg text-xs font-bold">Download Laporan Excel (.xls)</button>
+        <div class="bg-white p-4 rounded-2xl border shadow-sm">
+          <p class="text-xs text-gray-500">Saldo Bersih Operasional</p>
+          <p class="text-lg font-bold text-gray-800 mt-1">${formatRupiah(totalMasuk - totalKeluar)}</p>
         </div>
       </div>
 
-      <form onsubmit="tambahPengeluaran(event)" class="bg-white p-5 rounded-2xl border shadow-sm grid sm:grid-cols-4 gap-2 items-end">
-        <div><label class="text-xs text-gray-500">Tanggal</label><input id="out-tgl" type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full border rounded-lg p-2 text-xs" required /></div>
-        <div><label class="text-xs text-gray-500">Kategori</label><input id="out-kat" placeholder="Listrik / Plastik / Kulakan" class="w-full border rounded-lg p-2 text-xs" required /></div>
-        <div><label class="text-xs text-gray-500">Keterangan</label><input id="out-ket" placeholder="Detail pengeluaran" class="w-full border rounded-lg p-2 text-xs" /></div>
-        <div class="flex gap-2">
-          <input id="out-nom" type="number" placeholder="Nominal Rp" class="w-full border rounded-lg p-2 text-xs" required />
-          <button type="submit" class="bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap">+ Catat</button>
+      <form onsubmit="tambahPengeluaran(event)" class="bg-white p-5 rounded-2xl border shadow-sm space-y-2">
+        <h3 class="font-bold text-gray-800 text-sm">Catat Pengeluaran Baru (Kredit)</h3>
+        <div class="grid sm:grid-cols-4 gap-2 items-end">
+          <div><label class="text-xs text-gray-500">Tanggal</label><input id="out-tgl" type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full border rounded-lg p-2 text-xs" required /></div>
+          <div><label class="text-xs text-gray-500">Kategori</label><input id="out-kat" placeholder="Listrik / Plastik / Kulakan" class="w-full border rounded-lg p-2 text-xs" required /></div>
+          <div><label class="text-xs text-gray-500">Keterangan</label><input id="out-ket" placeholder="Detail pengeluaran" class="w-full border rounded-lg p-2 text-xs" /></div>
+          <div class="flex gap-2">
+            <input id="out-nom" type="number" placeholder="Nominal Rp" class="w-full border rounded-lg p-2 text-xs" required />
+            <button type="submit" class="bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap">+ Catat</button>
+          </div>
         </div>
       </form>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <section class="bg-white p-5 rounded-2xl border shadow-sm space-y-3 overflow-x-auto">
+          <h3 class="font-bold text-emerald-700 text-sm">Rincian Pemasukan / Penjualan (${pemasukanList.length} Transaksi)</h3>
+          <table class="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr class="bg-emerald-50 border-b">
+                <th class="p-2">Tanggal & Pembeli</th>
+                <th class="p-2">Rincian & Metode</th>
+                <th class="p-2">Total (Rp)</th>
+                <th class="p-2">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                pemasukanList.length === 0
+                  ? '<tr><td colspan="4" class="p-4 text-center text-gray-400">Belum ada data pemasukan pada periode ini.</td></tr>'
+                  : pemasukanList
+                      .map((tr) => {
+                        const isEdit = state.editingPemasukanId === tr.id;
+                        if (isEdit) {
+                          return `
+                            <tr class="border-b bg-amber-50/70 align-top">
+                              <td class="p-2 space-y-1">
+                                <span class="text-[10px] text-gray-500">${(tr.created_at || '').slice(0, 10)}</span>
+                                <input id="edit-in-nama-${tr.id}" value="${tr.nama_anggota || ''}" placeholder="Nama Pembeli" class="w-full border rounded p-1 text-xs bg-white font-semibold" />
+                                <input id="edit-in-nik-${tr.id}" value="${tr.nik_pembeli || ''}" maxlength="16" placeholder="NIK Subsidi (opsional)" class="w-full border rounded p-1 text-[11px] bg-white" />
+                              </td>
+                              <td class="p-2 space-y-1">
+                                <select id="edit-in-metode-${tr.id}" class="w-full border rounded p-1 text-xs bg-white">
+                                  ${['Tunai', 'QRIS', 'Debit', 'Transfer']
+                                    .map((m) => `<option value="${m}" ${tr.metode_bayar === m ? 'selected' : ''}>${m}</option>`)
+                                    .join('')}
+                                </select>
+                                <input id="edit-in-ref-${tr.id}" value="${tr.ref_agrinas || ''}" placeholder="No. Invoice POS Agrinas" class="w-full border rounded p-1 text-[11px] bg-white" />
+                              </td>
+                              <td class="p-2">
+                                <input id="edit-in-total-${tr.id}" type="number" value="${tr.total_harga || 0}" class="w-24 border rounded p-1 text-xs bg-white font-bold text-emerald-700" />
+                              </td>
+                              <td class="p-2 space-y-1">
+                                <button type="button" onclick="simpanEditPemasukan(${tr.id})" class="w-full bg-emerald-600 text-white px-2 py-1 rounded font-bold">Simpan</button>
+                                <button type="button" onclick="batalEditPemasukan()" class="w-full bg-gray-200 text-gray-700 px-2 py-1 rounded">Batal</button>
+                              </td>
+                            </tr>
+                          `;
+                        }
+                        return `
+                          <tr class="border-b align-top">
+                            <td class="p-2">
+                              <span class="text-[10px] text-gray-400 block">${(tr.created_at || '').slice(0, 10)}</span>
+                              <strong class="text-gray-800">${tr.nama_anggota || 'Umum'}</strong>
+                              ${tr.nik_pembeli ? `<span class="block text-[10px] text-red-700">NIK: ${tr.nik_pembeli}</span>` : ''}
+                            </td>
+                            <td class="p-2">
+                              <p class="text-[11px] text-gray-700">${(tr.daftar_barang || []).map((b) => `${b.nama} (${b.qty}x)`).join(', ') || '-'}</p>
+                              <span class="inline-block mt-0.5 text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">${tr.metode_bayar || 'Tunai'}</span>
+                              ${tr.ref_agrinas ? `<span class="block text-[10px] text-blue-700">${tr.ref_agrinas}</span>` : ''}
+                            </td>
+                            <td class="p-2 font-bold text-emerald-700 whitespace-nowrap">${formatRupiah(tr.total_harga)}</td>
+                            <td class="p-2 space-y-1">
+                              <button type="button" onclick="mulaiEditPemasukan(${tr.id})" class="w-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded font-semibold hover:bg-blue-100">Edit</button>
+                              <button type="button" onclick="hapusPemasukan(${tr.id}, '${(tr.nama_anggota || 'Transaksi').replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2 py-0.5 rounded font-semibold hover:bg-red-100">Hapus</button>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </section>
+
+        <section class="bg-white p-5 rounded-2xl border shadow-sm space-y-3 overflow-x-auto">
+          <h3 class="font-bold text-red-700 text-sm">Rincian Pengeluaran Operasional (${pengeluaranList.length} Catatan)</h3>
+          <table class="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr class="bg-red-50 border-b">
+                <th class="p-2">Tanggal & Kategori</th>
+                <th class="p-2">Keterangan</th>
+                <th class="p-2">Nominal (Rp)</th>
+                <th class="p-2">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                pengeluaranList.length === 0
+                  ? '<tr><td colspan="4" class="p-4 text-center text-gray-400">Belum ada catatan pengeluaran pada periode ini.</td></tr>'
+                  : pengeluaranList
+                      .map((k) => {
+                        const isEdit = state.editingPengeluaranId === k.id;
+                        if (isEdit) {
+                          return `
+                            <tr class="border-b bg-amber-50/70 align-top">
+                              <td class="p-2 space-y-1">
+                                <input id="edit-out-tgl-${k.id}" type="date" value="${k.tanggal || ''}" class="w-full border rounded p-1 text-xs bg-white" />
+                                <input id="edit-out-kat-${k.id}" value="${k.kategori || ''}" placeholder="Kategori" class="w-full border rounded p-1 text-xs bg-white font-semibold" />
+                              </td>
+                              <td class="p-2">
+                                <input id="edit-out-ket-${k.id}" value="${k.keterangan || ''}" placeholder="Keterangan" class="w-full border rounded p-1 text-xs bg-white" />
+                              </td>
+                              <td class="p-2">
+                                <input id="edit-out-nom-${k.id}" type="number" value="${k.nominal || 0}" class="w-24 border rounded p-1 text-xs bg-white font-bold text-red-700" />
+                              </td>
+                              <td class="p-2 space-y-1">
+                                <button type="button" onclick="simpanEditPengeluaran(${k.id})" class="w-full bg-emerald-600 text-white px-2 py-1 rounded font-bold">Simpan</button>
+                                <button type="button" onclick="batalEditPengeluaran()" class="w-full bg-gray-200 text-gray-700 px-2 py-1 rounded">Batal</button>
+                              </td>
+                            </tr>
+                          `;
+                        }
+                        return `
+                          <tr class="border-b align-top">
+                            <td class="p-2">
+                              <span class="text-[10px] text-gray-400 block">${k.tanggal || '-'}</span>
+                              <strong class="text-gray-800">${k.kategori}</strong>
+                            </td>
+                            <td class="p-2 text-gray-600">${k.keterangan || '-'}</td>
+                            <td class="p-2 font-bold text-red-600 whitespace-nowrap">${formatRupiah(k.nominal)}</td>
+                            <td class="p-2 space-y-1">
+                              <button type="button" onclick="mulaiEditPengeluaran(${k.id})" class="w-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded font-semibold hover:bg-blue-100">Edit</button>
+                              <button type="button" onclick="hapusPengeluaran(${k.id}, '${(k.kategori || '').replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2 py-0.5 rounded font-semibold hover:bg-red-100">Hapus</button>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </section>
+      </div>
     </div>
   `;
 }
