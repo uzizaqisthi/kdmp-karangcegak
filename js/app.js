@@ -52,7 +52,7 @@ let state = {
   editingAnggotaId: null
 };
 
-// Helper gambar untuk Canvas (Logo & QR)
+// Helper gambar untuk Canvas & PDF (Logo & QR)
 function loadImageSafe(src) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -61,6 +61,22 @@ function loadImageSafe(src) {
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+// Konversi gambar ke PNG DataURL agar kompatibel dengan jsPDF (termasuk ekstensi .jpe)
+async function getLogoPngDataUrl() {
+  const img = await loadImageSafe('/logo-kdmp.jpg.jpe');
+  if (!img) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 200;
+    canvas.height = img.naturalHeight || 200;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch (_) {
+    return null;
+  }
 }
 
 // Helper membungkus teks panjang di Canvas
@@ -212,7 +228,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
 
   // ---------------- SISI BELAKANG KARTU (KHUSUS CETAK PENGURUS) ----------------
   if (includeBack) {
-    // Garis potong putus-putus di tengah
     const cutY = fy + cardH + gap / 2;
     ctx.save();
     ctx.setLineDash([12, 10]);
@@ -231,20 +246,17 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
     const bx = pad;
     const by = fy + cardH + gap;
 
-    // Latar Sisi Belakang
     const backGrad = ctx.createLinearGradient(bx, by, bx + cardW, by + cardH);
     backGrad.addColorStop(0, '#ffffff');
     backGrad.addColorStop(1, '#fff5f5');
     ctx.fillStyle = backGrad;
     ctx.fillRect(bx, by, cardW, cardH);
 
-    // Strip Atas Merah & Emas
     ctx.fillStyle = '#991b1b';
     ctx.fillRect(bx, by, cardW, 76);
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(bx, by + 76, cardW, 8);
 
-    // Bingkai Emas Sisi Belakang
     ctx.strokeStyle = '#d97706';
     ctx.lineWidth = 8;
     ctx.strokeRect(bx + 4, by + 4, cardW - 8, cardH - 8);
@@ -253,7 +265,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
     ctx.font = 'bold 23px Arial, sans-serif';
     ctx.fillText('TATA TERTIB, MANFAAT & KETENTUAN KEANGGOTAAN KDMP', bx + 42, by + 48);
 
-    // Bagian 1: Tata Tertib & Manfaat Keanggotaan
     ctx.fillStyle = '#991b1b';
     ctx.font = 'bold 18px Arial, sans-serif';
     ctx.fillText('A. TATA TERTIB & MANFAAT KEANGGOTAAN', bx + 42, by + 122);
@@ -270,7 +281,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
       ctx.fillText(line, bx + 42, by + 152 + idx * 31);
     });
 
-    // Bagian 2: Ketentuan Penukaran Poin
     ctx.fillStyle = '#991b1b';
     ctx.font = 'bold 18px Arial, sans-serif';
     ctx.fillText('B. KETENTUAN PENUKARAN POIN LOYALITAS', bx + 42, by + 298);
@@ -286,7 +296,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
       ctx.fillText(line, bx + 42, by + 328 + idx * 31);
     });
 
-    // Kotak Pengembalian Kartu Jika Ditemukan
     ctx.fillStyle = '#fef2f2';
     ctx.strokeStyle = '#fca5a5';
     ctx.lineWidth = 2;
@@ -306,7 +315,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
       25
     );
 
-    // Bagian Bawah: Alamat Gerai Saja
     ctx.fillStyle = '#991b1b';
     ctx.font = 'bold 17px Arial, sans-serif';
     ctx.fillText('ALAMAT GERAI KDMP KARANGCEGAK:', bx + 42, by + 544);
@@ -495,7 +503,7 @@ async function uploadFotoProdukSafe(file, prefix = 'produk') {
 }
 
 // ============================================================================
-// DOWNLOAD PRICELIST READY STOCK: VERSI EXCEL (.XLS) & VERSI PDF
+// DOWNLOAD PRICELIST READY STOCK: VERSI EXCEL (.XLS) & VERSI PDF BERLOGO
 // ============================================================================
 function getReadyStockSorted() {
   return sortListProduk(
@@ -576,7 +584,7 @@ window.downloadPricelistReadyStock = () => {
   URL.revokeObjectURL(url);
 };
 
-// Download Pricelist Ready Stock Versi PDF (Format Sesuai Contoh + Kolom Sesuai Excel)
+// Download Pricelist Ready Stock Versi PDF dengan Logo KDMP di Kop Dokumen
 window.downloadPricelistPDF = async () => {
   const readyItems = getReadyStockSorted();
   if (readyItems.length === 0) {
@@ -605,6 +613,7 @@ window.downloadPricelistPDF = async () => {
 
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const logoDataUrl = await getLogoPngDataUrl();
 
     const tanggalCetak = new Date().toLocaleDateString('id-ID', {
       day: '2-digit',
@@ -618,21 +627,32 @@ window.downloadPricelistPDF = async () => {
       'Jalan Raya Karangcegak - Silado RT.006/RW.001, Desa Karangcegak, Kec. Sumbang, Kab. Banyumas, Jawa Tengah | Kode Pos 53183'
     } | Dicetak: ${tanggalCetak}`;
 
+    // Tempatkan Logo KDMP di kiri atas kop jika tersedia
+    let textStartX = 14;
+    let textMaxW = 182;
+    if (logoDataUrl) {
+      doc.addImage(logoDataUrl, 'PNG', 14, 12, 16, 16);
+      textStartX = 33;
+      textMaxW = 163;
+    }
+
     // Header Kop Dokumen
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
+    doc.setFontSize(12);
     doc.setTextColor(185, 28, 28);
-    doc.text(namaHeader, 14, 18);
+    const titleLines = doc.splitTextToSize(namaHeader, textMaxW);
+    doc.text(titleLines, textStartX, 17);
 
+    const afterTitleY = 17 + titleLines.length * 4.5;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(75, 85, 99);
-    const alamatLines = doc.splitTextToSize(alamatHeader, 182);
-    doc.text(alamatLines, 14, 24);
+    const alamatLines = doc.splitTextToSize(alamatHeader, textMaxW);
+    doc.text(alamatLines, textStartX, afterTitleY);
 
-    const startY = 24 + alamatLines.length * 4 + 3;
+    const startY = Math.max(logoDataUrl ? 31 : 26, afterTitleY + alamatLines.length * 4 + 3);
 
-    // Baris Tabel (Kolom Persis Sama dengan Excel: No, Nama Barang, Harga Barang, Satuan, Jenis Barang, Kelompok Barang)
+    // Baris Tabel (6 Kolom Persis Sama dengan Excel)
     const tableBody = readyItems.map((item, idx) => [
       idx + 1,
       item.nama,
@@ -2294,7 +2314,7 @@ function renderPublicOrMemberTab(effectiveMember) {
               <span>${formatRupiah(subtotal)}</span>
             </div>
             <div class="flex justify-between text-gray-600">
-              <span>Ongkos Kirim Kurir Desa:</span>
+              <span>Ongkos Kirir Kurir Desa:</span>
               <span id="ringkasan-ongkir">Gratis (Rp 0)</span>
             </div>
             <div class="flex justify-between text-gray-600">
