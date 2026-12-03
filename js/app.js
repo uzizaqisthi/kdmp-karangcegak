@@ -279,7 +279,51 @@ window.ubahQtyKeranjang = (produkId, delta) => {
   }
   renderAll();
 };
+// Ambil daftar kantong plastik dari tabel produk (kategori 'Kemasan' atau nama mengandung 'Plastik')
+function getOpsiPlastik() {
+  const dariProduk = state.produk.filter(
+    (p) => (p.kategori === 'Kemasan' || p.nama.toLowerCase().includes('plastik')) && (p.stok_display ?? p.stok ?? 0) > 0
+  );
+  if (dariProduk.length > 0) return dariProduk;
+  // Cadangan otomatis jika Owner belum menginput item plastik di tabel produk
+  return [
+    { id: 'plastik-kecil', nama: 'Kantong Plastik Sedang', harga: 500, satuan: 'Lembar', isVirtual: true },
+    { id: 'plastik-besar', nama: 'Kantong Plastik Besar', harga: 1000, satuan: 'Lembar', isVirtual: true }
+  ];
+}
 
+// Perbarui ringkasan angka secara real-time saat metode ambil / jumlah plastik / poin berubah
+window.hitungUlangRingkasanCheckout = () => {
+  const p = state.profil;
+  const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
+  const metodeAmbil = document.getElementById('co-metode-ambil')?.value || 'ambil_langsung';
+  const ongkir = metodeAmbil === 'kurir_desa' ? Number(p.tarif_ongkir || 3000) : 0;
+
+  const plastikSelect = document.getElementById('co-plastik-jenis');
+  const plastikQty = Number(document.getElementById('co-plastik-qty')?.value || 0);
+  const hargaPlastik = Number(plastikSelect?.selectedOptions?.[0]?.dataset?.harga || 0);
+  const biayaPlastik = plastikSelect?.value ? hargaPlastik * plastikQty : 0;
+
+  const pakaiPoin = document.getElementById('co-pakai-poin')?.checked || false;
+  const nilaiPerPoin = Number(p.nilai_rupiah_per_poin || 100);
+  let diskonPoin = 0;
+  if (pakaiPoin && (state.currentUser?.poin || 0) > 0) {
+    const maksDiskon = subtotal + ongkir + biayaPlastik;
+    diskonPoin = Math.min(maksDiskon, (state.currentUser.poin || 0) * nilaiPerPoin);
+  }
+
+  const totalAkhir = Math.max(0, subtotal + ongkir + biayaPlastik - diskonPoin);
+
+  const elOngkir = document.getElementById('ringkasan-ongkir');
+  const elPlastik = document.getElementById('ringkasan-plastik');
+  const elDiskon = document.getElementById('ringkasan-diskon');
+  const elTotal = document.getElementById('ringkasan-total');
+
+  if (elOngkir) elOngkir.textContent = ongkir > 0 ? formatRupiah(ongkir) : 'Gratis (Rp 0)';
+  if (elPlastik) elPlastik.textContent = formatRupiah(biayaPlastik);
+  if (elDiskon) elDiskon.textContent = diskonPoin > 0 ? `-${formatRupiah(diskonPoin)}` : 'Rp 0';
+  if (elTotal) elTotal.textContent = formatRupiah(totalAkhir);
+};
 window.checkoutMember = async (e) => {
   e.preventDefault();
   if (!isActingAsMember() || !state.currentUser) return;
@@ -303,6 +347,7 @@ window.checkoutMember = async (e) => {
   const subtotal = state.keranjang.reduce((sum, i) => sum + Number(i.harga) * i.qty, 0);
   const ongkir = metodeAmbil === 'kurir_desa' ? Number(state.profil.tarif_ongkir || 3000) : 0;
 
+  // Hitung kantong plastik jika dipilih
   const plastikId = document.getElementById('co-plastik-jenis')?.value || '';
   const plastikQty = Number(document.getElementById('co-plastik-qty')?.value || 0);
   const opsiPlastik = getOpsiPlastik();
@@ -387,7 +432,6 @@ window.checkoutMember = async (e) => {
   state.activeTab = 'pesanan_saya';
   await initApp();
 };
-
 window.tukarHadiahMember = async (hadiahId) => {
   const hadiah = state.hadiahPoin.find((h) => h.id === hadiahId);
   if (!hadiah || !state.currentUser) return;
@@ -1201,7 +1245,7 @@ function renderPublicOrMemberTab(effectiveMember) {
     `;
   }
 
-  if (state.activeTab === 'keranjang' && effectiveMember && state.currentUser) {
+ if (state.activeTab === 'keranjang' && effectiveMember && state.currentUser) {
     const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidi = state.keranjang.some((k) => k.is_subsidi || k.kategori === 'Subsidi');
     const opsiPlastik = getOpsiPlastik();
@@ -1438,7 +1482,16 @@ function renderOwnerTabContent() {
       </section>
     `;
   }
-
+<div class="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-200 p-2.5 rounded-xl text-xs">
+            <span class="font-bold text-amber-900">Tambah Plastik Kasir:</span>
+            ${getOpsiPlastik()
+              .map((pl) =>
+                pl.isVirtual
+                  ? `<button type="button" onclick="state.kasirCart.push({id:'${pl.id}',nama:'${pl.nama}',harga:${pl.harga},satuan:'Lembar',qty:1});renderAll();" class="bg-white border border-amber-300 px-2.5 py-1 rounded-lg font-semibold hover:bg-amber-100">+ ${pl.nama} (${formatRupiah(pl.harga)})</button>`
+                  : `<button type="button" onclick="tambahItemKasir(${pl.id})" class="bg-white border border-amber-300 px-2.5 py-1 rounded-lg font-semibold hover:bg-amber-100">+ ${pl.nama} (${formatRupiah(pl.harga)})</button>`
+              )
+              .join('')}
+          </div>
   if (state.activeTab === 'owner_kasir') {
     const totalKasir = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     return `
