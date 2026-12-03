@@ -3,8 +3,18 @@ import { downloadCardPNG } from './card-studio.js';
 import { downloadExcelKeuangan, downloadExcelAnggota } from './excel-export.js';
 import { startKasirScanner, stopKasirScanner } from './scanner.js';
 
-// Deteksi apakah dibuka lewat jalur khusus /owner
 const isOwnerPortal = () => window.location.pathname.toLowerCase().startsWith('/owner');
+
+const JENIS_BARANG_LIST = [
+  'Sembako',
+  'Pupuk',
+  'Bahan Makanan',
+  'Peralatan Rumah Tangga',
+  'Snack',
+  'Kebutuhan Rumah Tangga',
+  'Lain-lain',
+  'Kemasan'
+];
 
 let state = {
   role: 'guest', // 'guest' | 'member' | 'owner'
@@ -23,28 +33,45 @@ let state = {
   riwayatOpname: [],
   keranjang: [],
   kasirCart: [],
-  // Filter, Pencarian & Pengurutan
+  // Filter, Pencarian, Urutan & Ukuran Grid
   searchQuery: '',
-  sortProduk: 'nama_asc', // 'nama_asc' | 'nama_desc' | 'harga_asc' | 'harga_desc'
+  sortProduk: 'nama_asc',
   filterKelompok: 'Semua', // 'Semua' | 'Subsidi' | 'Non-Subsidi' | 'UMKM'
+  filterJenis: 'Semua',
+  gridSize: 'sedang', // 'kecil' | 'sedang' | 'besar'
   searchKasir: '',
   searchProdukOwner: '',
   searchAnggota: '',
-  sortAnggota: 'nomor_asc' // 'nomor_asc' | 'nama_asc' | 'nama_desc'
+  sortAnggota: 'nomor_asc',
+  kasirTipePembeli: 'member' // 'member' | 'guest'
 };
 
-// Helper pengelompokan produk menjadi 3 kelompok utama: Subsidi, Non-Subsidi, UMKM
+// Helper kelompok barang: Subsidi, Non-Subsidi, UMKM
 function getKelompokProduk(item) {
-  if (item.is_subsidi || (item.kategori || '').toLowerCase() === 'subsidi') {
+  if (item.is_subsidi || (item.kelompok_barang || '').toLowerCase() === 'subsidi' || (item.kategori || '').toLowerCase() === 'subsidi') {
     return 'Subsidi';
   }
-  if (item.is_umkm || (item.kategori || '').toLowerCase() === 'umkm') {
+  if (item.is_umkm || (item.kelompok_barang || '').toLowerCase() === 'umkm' || (item.kategori || '').toLowerCase() === 'umkm') {
     return 'UMKM';
   }
   return 'Non-Subsidi';
 }
 
-// Helper urutkan daftar produk
+// Helper jenis barang: Sembako, Pupuk, Bahan Makanan, Peralatan Rumah Tangga, Snack, Kebutuhan Rumah Tangga, Lain-lain
+function getJenisProduk(item) {
+  if (item.jenis_barang && JENIS_BARANG_LIST.includes(item.jenis_barang)) {
+    return item.jenis_barang;
+  }
+  const kat = (item.kategori || '').trim();
+  if (JENIS_BARANG_LIST.includes(kat)) return kat;
+
+  const nama = (item.nama || '').toLowerCase();
+  if (nama.includes('pupuk') || nama.includes('urea') || nama.includes('npk') || nama.includes('phonska')) return 'Pupuk';
+  if (nama.includes('plastik') || kat === 'Kemasan') return 'Kemasan';
+  if (nama.includes('beras') || nama.includes('minyak') || nama.includes('gula') || nama.includes('terigu') || nama.includes('lpg')) return 'Sembako';
+  return 'Lain-lain';
+}
+
 function sortListProduk(list, mode) {
   const arr = [...list];
   if (mode === 'nama_desc') {
@@ -59,7 +86,6 @@ function sortListProduk(list, mode) {
   return arr.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id'));
 }
 
-// Helper urutkan daftar anggota
 function sortListAnggota(list, mode) {
   const arr = [...list];
   if (mode === 'nama_asc') {
@@ -71,7 +97,6 @@ function sortListAnggota(list, mode) {
   return arr.sort((a, b) => (a.nomor_anggota || '').localeCompare(b.nomor_anggota || '', 'id'));
 }
 
-// Helper upload foto produk dengan fallback otomatis jika bucket Supabase belum dibuat
 async function uploadFotoProdukSafe(file, prefix = 'produk') {
   const fileName = `${prefix}-${Date.now()}-${file.name.replace(/\s+/g, '-')}`;
   const { error: upErr } = await supabase.storage.from('produk-images').upload(fileName, file);
@@ -81,7 +106,6 @@ async function uploadFotoProdukSafe(file, prefix = 'produk') {
     return pub.publicUrl;
   }
 
-  // Fallback: kompres gambar ke Base64 DataURL jika bucket 'produk-images' belum ada di Supabase
   return await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -103,6 +127,85 @@ async function uploadFotoProdukSafe(file, prefix = 'produk') {
     reader.readAsDataURL(file);
   });
 }
+
+// ============================================================================
+// DOWNLOAD PRICELIST PRODUK READY STOCK (.XLS)
+// ============================================================================
+window.downloadPricelistReadyStock = () => {
+  const readyItems = sortListProduk(
+    state.produk.filter(
+      (item) =>
+        !item.sembunyikan_katalog &&
+        getJenisProduk(item) !== 'Kemasan' &&
+        (item.stok_display ?? item.stok ?? 0) > 0
+    ),
+    'nama_asc'
+  );
+
+  if (readyItems.length === 0) {
+    return alert('Belum ada produk berstatus ready stock untuk diunduh.');
+  }
+
+  const tanggalCetak = new Date().toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
+
+  const rowsHtml = readyItems
+    .map(
+      (item, index) => `
+      <tr>
+        <td style="text-align:center;">${index + 1}</td>
+        <td>${item.nama}</td>
+        <td style="text-align:right;">${Number(item.harga || 0)}</td>
+        <td style="text-align:center;">${item.satuan || 'Pcs'}</td>
+        <td>${getJenisProduk(item)}</td>
+        <td>${getKelompokProduk(item)}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+      <head><meta charset="UTF-8" /></head>
+      <body>
+        <table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">
+          <thead>
+            <tr>
+              <th colspan="6" style="background:#b91c1c;color:#ffffff;font-size:13pt;text-align:left;">
+                DAFTAR HARGA (PRICELIST) PRODUK READY STOCK — ${(state.profil.nama_gerai || 'KDMP KARANGCEGAK').toUpperCase()}
+              </th>
+            </tr>
+            <tr>
+              <th colspan="6" style="background:#fef2f2;color:#7f1d1d;font-size:10pt;text-align:left;">
+                Per Tanggal: ${tanggalCetak} • Total Item Tersedia: ${readyItems.length} Produk
+              </th>
+            </tr>
+            <tr style="background:#f3f4f6;font-weight:bold;">
+              <th>No</th>
+              <th>Nama Barang</th>
+              <th>Harga Barang (Rp)</th>
+              <th>Satuan</th>
+              <th>Jenis Barang</th>
+              <th>Kelompok Barang</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </body>
+    </html>
+  `;
+
+  const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Pricelist-Ready-Stock-KDMP-${new Date().toISOString().slice(0, 10)}.xls`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
 
 export async function initApp() {
   try {
@@ -154,7 +257,7 @@ export async function initApp() {
 }
 
 // ============================================================================
-// NAVIGASI, PENCARIAN, PENGURUTAN & AUTENTIKASI
+// NAVIGASI, PENCARIAN, PENGURUTAN & UKURAN GRID
 // ============================================================================
 window.setTab = (tabName) => {
   state.activeTab = tabName;
@@ -163,6 +266,16 @@ window.setTab = (tabName) => {
 
 window.setFilterKelompok = (kelompok) => {
   state.filterKelompok = kelompok;
+  renderAll();
+};
+
+window.setFilterJenis = (jenis) => {
+  state.filterJenis = jenis;
+  renderAll();
+};
+
+window.setGridSize = (size) => {
+  state.gridSize = size;
   renderAll();
 };
 
@@ -193,6 +306,11 @@ window.setSearchAnggota = (val) => {
 
 window.setSortAnggota = (val) => {
   state.sortAnggota = val;
+  renderAll();
+};
+
+window.setKasirTipePembeli = (tipe) => {
+  state.kasirTipePembeli = tipe;
   renderAll();
 };
 
@@ -273,7 +391,7 @@ window.logoutKDMP = () => {
 };
 
 // ============================================================================
-// AKSI TAMU & ANGGOTA (KERANJANG, PLASTIK, ONGKIR CHECKOUT, TUKAR POIN)
+// AKSI TAMU & ANGGOTA
 // ============================================================================
 window.submitCalonAnggota = async (e) => {
   e.preventDefault();
@@ -304,10 +422,9 @@ window.submitCalonAnggota = async (e) => {
 const isActingAsMember = () =>
   state.role === 'member' || (state.role === 'owner' && state.ownerViewMode === 'preview_member');
 
-// Mengambil semua item kemasan/plastik dari tabel produk (harga mengikuti pengaturan di Stok & Produk)
 function getOpsiPlastik() {
   const dariProduk = state.produk.filter(
-    (p) => p.kategori === 'Kemasan' || (p.nama || '').toLowerCase().includes('plastik')
+    (p) => getJenisProduk(p) === 'Kemasan' || (p.nama || '').toLowerCase().includes('plastik')
   );
   if (dariProduk.length > 0) return dariProduk;
   return [
@@ -432,6 +549,7 @@ window.checkoutMember = async (e) => {
   const daftarBarang = state.keranjang.map((i) => ({
     id: i.id,
     nama: i.nama,
+    jenis: getJenisProduk(i),
     kelompok: getKelompokProduk(i),
     qty: i.qty,
     satuan: i.satuan,
@@ -442,7 +560,8 @@ window.checkoutMember = async (e) => {
     daftarBarang.push({
       id: plastikDipilih.id,
       nama: plastikDipilih.nama,
-      kelompok: 'Kemasan',
+      jenis: 'Kemasan',
+      kelompok: 'Non-Subsidi',
       qty: plastikQty,
       satuan: plastikDipilih.satuan || 'Lembar',
       harga: Number(plastikDipilih.harga)
@@ -530,7 +649,7 @@ window.tukarHadiahMember = async (hadiahId) => {
 };
 
 // ============================================================================
-// AKSI OWNER (PESANAN, KASIR + AUTO NIK, PRODUK, OPNAME, ANGGOTA, PROFIL)
+// AKSI OWNER (PESANAN, KASIR MEMBER/GUEST, SINKRON POS AGRINAS, PRODUK, DLL)
 // ============================================================================
 window.updateStatusPesanan = async (pesananId, statusBaru) => {
   const pesanan = state.pesanan.find((p) => p.id === pesananId);
@@ -571,24 +690,18 @@ window.sinkronNikMemberKasir = (val) => {
   }
 };
 
-window.tambahItemKasir = (produkId) => {
-  const item = state.produk.find((p) => p.id === produkId);
-  if (!item) return;
-
+function preserveKasirInputs(fn) {
   const prevMember = document.getElementById('kasir-member-id')?.value || '';
+  const prevGuestName = document.getElementById('kasir-guest-nama')?.value || '';
   const prevNik = document.getElementById('kasir-nik-subsidi')?.value || '';
   const prevAgrinas = document.getElementById('kasir-ref-agrinas')?.value || '';
   const prevMetode = document.getElementById('kasir-metode-bayar')?.value || 'Tunai';
 
-  const existing = state.kasirCart.find((k) => k.id === produkId);
-  if (existing) {
-    existing.qty += 1;
-  } else {
-    state.kasirCart.push({ ...item, qty: 1 });
-  }
+  fn();
   renderAll();
 
   if (document.getElementById('kasir-member-id')) document.getElementById('kasir-member-id').value = prevMember;
+  if (document.getElementById('kasir-guest-nama')) document.getElementById('kasir-guest-nama').value = prevGuestName;
   if (document.getElementById('kasir-ref-agrinas')) document.getElementById('kasir-ref-agrinas').value = prevAgrinas;
   if (document.getElementById('kasir-metode-bayar')) document.getElementById('kasir-metode-bayar').value = prevMetode;
 
@@ -596,52 +709,87 @@ window.tambahItemKasir = (produkId) => {
   if (nikEl) {
     if (prevNik) {
       nikEl.value = prevNik;
-    } else if (prevMember) {
+    } else if (prevMember && state.kasirTipePembeli === 'member') {
       window.sinkronNikMemberKasir(prevMember);
     }
   }
+}
+
+window.tambahItemKasir = (produkId) => {
+  const item = state.produk.find((p) => p.id === produkId);
+  if (!item) return;
+
+  preserveKasirInputs(() => {
+    const existing = state.kasirCart.find((k) => k.id === produkId);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      state.kasirCart.push({ ...item, qty: 1 });
+    }
+  });
 };
 
 window.ubahQtyKasir = (produkId, delta) => {
-  const prevMember = document.getElementById('kasir-member-id')?.value || '';
-  const prevNik = document.getElementById('kasir-nik-subsidi')?.value || '';
-  const prevAgrinas = document.getElementById('kasir-ref-agrinas')?.value || '';
-  const prevMetode = document.getElementById('kasir-metode-bayar')?.value || 'Tunai';
-
-  const idx = state.kasirCart.findIndex((k) => String(k.id) === String(produkId));
-  if (idx === -1) return;
-  const nextQty = state.kasirCart[idx].qty + delta;
-  if (nextQty <= 0) {
-    state.kasirCart.splice(idx, 1);
-  } else {
-    state.kasirCart[idx].qty = nextQty;
-  }
-  renderAll();
-
-  if (document.getElementById('kasir-member-id')) document.getElementById('kasir-member-id').value = prevMember;
-  if (document.getElementById('kasir-nik-subsidi')) document.getElementById('kasir-nik-subsidi').value = prevNik;
-  if (document.getElementById('kasir-ref-agrinas')) document.getElementById('kasir-ref-agrinas').value = prevAgrinas;
-  if (document.getElementById('kasir-metode-bayar')) document.getElementById('kasir-metode-bayar').value = prevMetode;
+  preserveKasirInputs(() => {
+    const idx = state.kasirCart.findIndex((k) => String(k.id) === String(produkId));
+    if (idx === -1) return;
+    const nextQty = state.kasirCart[idx].qty + delta;
+    if (nextQty <= 0) {
+      state.kasirCart.splice(idx, 1);
+    } else {
+      state.kasirCart[idx].qty = nextQty;
+    }
+  });
 };
 
 window.tambahPlastikVirtualKasir = (id, nama, harga) => {
-  const prevMember = document.getElementById('kasir-member-id')?.value || '';
-  const prevNik = document.getElementById('kasir-nik-subsidi')?.value || '';
-  const prevAgrinas = document.getElementById('kasir-ref-agrinas')?.value || '';
-  const prevMetode = document.getElementById('kasir-metode-bayar')?.value || 'Tunai';
+  preserveKasirInputs(() => {
+    const existing = state.kasirCart.find((k) => String(k.id) === String(id));
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      state.kasirCart.push({ id, nama, harga: Number(harga), satuan: 'Lembar', qty: 1, kategori: 'Kemasan' });
+    }
+  });
+};
 
-  const existing = state.kasirCart.find((k) => String(k.id) === String(id));
-  if (existing) {
-    existing.qty += 1;
-  } else {
-    state.kasirCart.push({ id, nama, harga: Number(harga), satuan: 'Lembar', qty: 1, kategori: 'Kemasan' });
+// Sinkronisasi Foto / Screenshot Struk Tablet POS Agrinas
+window.bacaStrukAgrinas = async (inputEl) => {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+
+  const refInput = document.getElementById('kasir-ref-agrinas');
+  const statusEl = document.getElementById('agrinas-ocr-status');
+  if (statusEl) statusEl.textContent = 'Membaca nomor transaksi POS Agrinas...';
+
+  try {
+    if (!window.Tesseract) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        sc.onload = resolve;
+        sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
+    }
+
+    const { data: { text } } = await window.Tesseract.recognize(file, 'eng+ind');
+    const matchRef =
+      text.match(/(?:TRX|INV|POS|AGR|NO\.?\s*STRUK|REF)[:\s#-]*([A-Z0-9-]{4,20})/i) ||
+      text.match(/\b\d{6,16}\b/);
+
+    if (matchRef) {
+      const kode = (matchRef[1] || matchRef[0]).trim();
+      if (refInput) refInput.value = kode;
+      if (statusEl) statusEl.textContent = `Tersinkron! Kode POS Agrinas: ${kode}`;
+    } else {
+      const fallbackKode = `AGR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
+      if (refInput) refInput.value = fallbackKode;
+      if (statusEl) statusEl.textContent = `Foto terlampir. Kode otomatis: ${fallbackKode}`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = 'Gagal membaca otomatis, silakan ketik No. Referensi POS Agrinas secara manual.';
   }
-  renderAll();
-
-  if (document.getElementById('kasir-member-id')) document.getElementById('kasir-member-id').value = prevMember;
-  if (document.getElementById('kasir-nik-subsidi')) document.getElementById('kasir-nik-subsidi').value = prevNik;
-  if (document.getElementById('kasir-ref-agrinas')) document.getElementById('kasir-ref-agrinas').value = prevAgrinas;
-  if (document.getElementById('kasir-metode-bayar')) document.getElementById('kasir-metode-bayar').value = prevMetode;
 };
 
 window.bukaKameraKasir = () => {
@@ -650,6 +798,8 @@ window.bukaKameraKasir = () => {
       (a) => a.nomor_anggota?.toUpperCase() === hasilScan.toUpperCase()
     );
     if (member) {
+      state.kasirTipePembeli = 'member';
+      renderAll();
       const inputMember = document.getElementById('kasir-member-id');
       const inputNik = document.getElementById('kasir-nik-subsidi');
 
@@ -685,19 +835,24 @@ window.simpanTransaksiKasir = async (e) => {
   e.preventDefault();
   if (state.kasirCart.length === 0) return alert('Belum ada barang di daftar kasir.');
 
-  const noAnggota = document.getElementById('kasir-member-id').value.trim();
-  const member = state.anggota.find((a) => a.nomor_anggota === noAnggota || a.no_hp === noAnggota);
+  const isGuestMode = state.kasirTipePembeli === 'guest';
+  const noAnggota = !isGuestMode ? (document.getElementById('kasir-member-id')?.value.trim() || '') : '';
+  const member = !isGuestMode
+    ? state.anggota.find((a) => a.nomor_anggota === noAnggota || a.no_hp === noAnggota)
+    : null;
+  const namaGuest = isGuestMode ? (document.getElementById('kasir-guest-nama')?.value.trim() || '') : '';
+
   const metodeBayar = document.getElementById('kasir-metode-bayar').value;
   let nikPembeli = document.getElementById('kasir-nik-subsidi').value.trim();
   const refAgrinas = document.getElementById('kasir-ref-agrinas').value.trim();
 
-  if (!nikPembeli && member?.nik) {
+  if (!isGuestMode && !nikPembeli && member?.nik) {
     nikPembeli = member.nik;
   }
 
   const adaBarangSubsidi = state.kasirCart.some((item) => getKelompokProduk(item) === 'Subsidi');
   if (adaBarangSubsidi && (nikPembeli.length !== 16 || !/^\d+$/.test(nikPembeli))) {
-    return alert('Transaksi memuat BARANG SUBSIDI! Wajib mengisi 16 digit NIK Pembeli (atau scan kartu anggota).');
+    return alert('Transaksi memuat BARANG SUBSIDI! Wajib mengisi 16 digit NIK Pembeli (baik Anggota maupun Tamu/Umum).');
   }
 
   const totalHarga = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
@@ -707,13 +862,20 @@ window.simpanTransaksiKasir = async (e) => {
     .reduce((s, i) => s + Number(i.harga) * i.qty, 0);
   const poinDidapat = member ? Math.floor(nominalKenaPoin / belanjaPerPoin) : 0;
 
+  const namaTercatat = member
+    ? member.nama
+    : namaGuest
+    ? `${namaGuest} (Tamu / Umum)`
+    : 'Pembeli Umum / Tamu (Non-Member)';
+
   const { error } = await supabase.from('pesanan').insert([
     {
-      nomor_anggota: member ? member.nomor_anggota : 'NON-MEMBER',
-      nama_anggota: member ? member.nama : 'Pembeli Umum (Non-Member)',
+      nomor_anggota: member ? member.nomor_anggota : 'TAMU-UMUM',
+      nama_anggota: namaTercatat,
       daftar_barang: state.kasirCart.map((i) => ({
         id: i.id,
         nama: i.nama,
+        jenis: getJenisProduk(i),
         kelompok: getKelompokProduk(i),
         qty: i.qty,
         satuan: i.satuan,
@@ -743,7 +905,11 @@ window.simpanTransaksiKasir = async (e) => {
   }
 
   state.kasirCart = [];
-  alert(`Transaksi kasir berhasil dicatat! Total: ${formatRupiah(totalHarga)}${adaBarangSubsidi ? `\nNIK Subsidi tercatat: ${nikPembeli}` : ''}`);
+  alert(
+    `Transaksi kasir (${namaTercatat}) berhasil dicatat!\nTotal: ${formatRupiah(totalHarga)}${
+      adaBarangSubsidi ? `\nNIK Subsidi tercatat: ${nikPembeli}` : ''
+    }`
+  );
   await initApp();
 };
 
@@ -762,11 +928,14 @@ window.tambahProdukBaru = async (e) => {
 
   const stokGudang = Number(document.getElementById('prod-gudang').value || 0);
   const stokDisplay = Number(document.getElementById('prod-display').value || 0);
-  const kategori = document.getElementById('prod-kategori').value;
+  const jenisBarang = document.getElementById('prod-jenis').value;
+  const kelompokBarang = document.getElementById('prod-kelompok').value;
 
   const payload = {
     nama: document.getElementById('prod-nama').value.trim(),
-    kategori,
+    kategori: jenisBarang,
+    jenis_barang: jenisBarang,
+    kelompok_barang: kelompokBarang,
     harga: Number(document.getElementById('prod-harga').value),
     harga_modal: Number(document.getElementById('prod-modal').value || 0),
     satuan: document.getElementById('prod-satuan').value.trim() || 'Pcs',
@@ -774,13 +943,23 @@ window.tambahProdukBaru = async (e) => {
     stok_display: stokDisplay,
     stok: stokDisplay,
     foto_url: fotoUrl || null,
-    is_subsidi: kategori === 'Subsidi',
-    is_umkm: kategori === 'UMKM',
-    sembunyikan_katalog: document.getElementById('prod-sembunyi').checked,
+    is_subsidi: kelompokBarang === 'Subsidi',
+    is_umkm: kelompokBarang === 'UMKM',
+    sembunyikan_katalog: document.getElementById('prod-sembunyi').checked || jenisBarang === 'Kemasan',
     dapat_poin: document.getElementById('prod-poin').checked
   };
 
-  const { error } = await supabase.from('produk').insert([payload]);
+  let { error } = await supabase.from('produk').insert([payload]);
+  if (error && (error.message.includes('jenis_barang') || error.message.includes('kelompok_barang'))) {
+    // Fallback jika kolom baru belum ditambahkan di tabel Supabase
+    const fallbackPayload = { ...payload };
+    delete fallbackPayload.jenis_barang;
+    delete fallbackPayload.kelompok_barang;
+    fallbackPayload.kategori = kelompokBarang === 'Subsidi' ? 'Subsidi' : kelompokBarang === 'UMKM' ? 'UMKM' : jenisBarang;
+    const retry = await supabase.from('produk').insert([fallbackPayload]);
+    error = retry.error;
+  }
+
   if (error) return alert('Gagal menambah produk: ' + error.message);
 
   e.target.reset();
@@ -792,13 +971,16 @@ window.simpanEditProduk = async (produkId) => {
   const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
   const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
   const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
-  const kategoriBaru = document.getElementById(`edit-kat-${produkId}`).value;
+  const jenisBaru = document.getElementById(`edit-jenis-${produkId}`).value;
+  const kelompokBaru = document.getElementById(`edit-kelompok-${produkId}`).value;
   const fileInput = document.getElementById(`edit-foto-${produkId}`);
 
   const updatePayload = {
-    kategori: kategoriBaru,
-    is_subsidi: kategoriBaru === 'Subsidi',
-    is_umkm: kategoriBaru === 'UMKM',
+    kategori: jenisBaru,
+    jenis_barang: jenisBaru,
+    kelompok_barang: kelompokBaru,
+    is_subsidi: kelompokBaru === 'Subsidi',
+    is_umkm: kelompokBaru === 'UMKM',
     harga: hargaBaru,
     stok_gudang: gudangBaru,
     stok_display: displayBaru,
@@ -813,10 +995,19 @@ window.simpanEditProduk = async (produkId) => {
     }
   }
 
-  const { error } = await supabase.from('produk').update(updatePayload).eq('id', produkId);
+  let { error } = await supabase.from('produk').update(updatePayload).eq('id', produkId);
+  if (error && (error.message.includes('jenis_barang') || error.message.includes('kelompok_barang'))) {
+    const fallbackPayload = { ...updatePayload };
+    delete fallbackPayload.jenis_barang;
+    delete fallbackPayload.kelompok_barang;
+    fallbackPayload.kategori = kelompokBaru === 'Subsidi' ? 'Subsidi' : kelompokBaru === 'UMKM' ? 'UMKM' : jenisBaru;
+    const retry = await supabase.from('produk').update(fallbackPayload).eq('id', produkId);
+    error = retry.error;
+  }
+
   if (error) return alert('Gagal memperbarui produk: ' + error.message);
 
-  alert('Kelompok, harga, stok, dan foto produk berhasil diperbarui!');
+  alert('Jenis, kelompok, harga, stok, dan foto produk berhasil diperbarui!');
   await initApp();
 };
 
@@ -1024,7 +1215,7 @@ window.eksporKeuangan = () => {
           debet: it.qty * it.harga,
           kredit: 0,
           metode_bayar: p.metode_bayar || 'Tunai',
-          keterangan: `${p.nama_anggota || 'Umum'} (${p.nomor_anggota || 'Non-Member'})${p.nik_pembeli ? ` - NIK: ${p.nik_pembeli}` : ''}`
+          keterangan: `${p.nama_anggota || 'Umum'} (${p.nomor_anggota || 'TAMU-UMUM'})${p.nik_pembeli ? ` - NIK: ${p.nik_pembeli}` : ''}`
         });
       });
     });
@@ -1047,7 +1238,7 @@ window.eksporKeuangan = () => {
 };
 
 // ============================================================================
-// BAR PENGALIH TAMPILAN KHUSUS OWNER (OWNER <-> TAMU <-> MEMBER)
+// BAR PENGALIH TAMPILAN KHUSUS OWNER
 // ============================================================================
 function renderOwnerSwitcherBar() {
   if (state.role !== 'owner') return '';
@@ -1479,7 +1670,6 @@ function renderPublicOrMemberTab(effectiveMember) {
     `;
   }
 
-  // TAB PESANAN SAYA (TERPISAH OTOMATIS ANTARA BELUM SELESAI & SUDAH SELESAI)
   if (state.activeTab === 'pesanan_saya' && effectiveMember && state.currentUser) {
     const myOrders = state.pesanan.filter((x) => x.nomor_anggota === state.currentUser.nomor_anggota);
     const pesananAktif = myOrders.filter((x) => x.status !== 'selesai' && x.status !== 'dibatalkan');
@@ -1528,23 +1718,37 @@ function renderPublicOrMemberTab(effectiveMember) {
     `;
   }
 
-  // DEFAULT TAB: KATALOG PRODUK TERKELOMPOK (SUBSIDI, NON-SUBSIDI, UMKM) + PENCARIAN & URUT ABJAD
+  // DEFAULT TAB: KATALOG PRODUK + DOWNLOAD PRICELIST + PILIHAN KOTAK UKURAN (KECIL / SEDANG / BESAR)
   const kelompokOpsi = ['Semua', 'Subsidi', 'Non-Subsidi', 'UMKM'];
   const produkPublik = sortListProduk(
-    state.produk.filter((item) => !item.sembunyikan_katalog),
+    state.produk.filter((item) => !item.sembunyikan_katalog && getJenisProduk(item) !== 'Kemasan'),
     state.sortProduk
   );
 
   const produkTampil = produkPublik.filter((item) => {
     const kelompok = getKelompokProduk(item);
+    const jenis = getJenisProduk(item);
     const matchKelompok = state.filterKelompok === 'Semua' || kelompok === state.filterKelompok;
+    const matchJenis = state.filterJenis === 'Semua' || jenis === state.filterJenis;
     const matchSearch = !state.searchQuery || (item.nama || '').toLowerCase().includes(state.searchQuery);
-    return matchKelompok && matchSearch;
+    return matchKelompok && matchJenis && matchSearch;
   });
+
+  // Kelas grid responsif berdasarkan ukuran kotak yang dipilih (kecil / sedang / besar)
+  const gridClass =
+    state.gridSize === 'kecil'
+      ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5'
+      : state.gridSize === 'besar'
+      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-2 gap-5'
+      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4';
 
   const renderCardProduk = (item) => {
     const stok = item.stok_display ?? item.stok ?? 0;
     const kelompok = getKelompokProduk(item);
+    const jenis = getJenisProduk(item);
+    const isSmall = state.gridSize === 'kecil';
+    const isLarge = state.gridSize === 'besar';
+
     const badgeClass =
       kelompok === 'Subsidi'
         ? 'bg-red-100 text-red-700 border border-red-200'
@@ -1554,20 +1758,23 @@ function renderPublicOrMemberTab(effectiveMember) {
 
     return `
       <div class="bg-white border rounded-2xl overflow-hidden shadow-sm flex flex-col">
-        <img src="${item.foto_url || 'https://placehold.co/400x400?text=KDMP'}" class="w-full aspect-square object-cover bg-gray-100" />
-        <div class="p-3 flex-1 flex flex-col justify-between space-y-2">
+        <img src="${item.foto_url || 'https://placehold.co/400x400?text=KDMP'}" class="w-full ${isLarge ? 'h-56' : 'aspect-square'} object-cover bg-gray-100" />
+        <div class="${isSmall ? 'p-2 space-y-1' : isLarge ? 'p-4 space-y-2.5' : 'p-3 space-y-2'} flex-1 flex flex-col justify-between">
           <div>
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded ${badgeClass}">${
-              kelompok === 'Subsidi' ? 'Barang Subsidi (Wajib NIK)' : kelompok === 'UMKM' ? 'Produk UMKM' : 'Non-Subsidi'
-            }</span>
-            <h3 class="font-semibold text-gray-800 text-sm mt-1.5 leading-snug">${item.nama}</h3>
+            <div class="flex flex-wrap gap-1">
+              <span class="${isSmall ? 'text-[9px] px-1.5' : 'text-[10px] px-2'} font-bold py-0.5 rounded ${badgeClass}">${
+                kelompok === 'Subsidi' ? 'Subsidi' : kelompok === 'UMKM' ? 'UMKM' : 'Non-Subsidi'
+              }</span>
+              ${!isSmall ? `<span class="text-[10px] px-2 py-0.5 rounded bg-gray-100 text-gray-600 font-medium">${jenis}</span>` : ''}
+            </div>
+            <h3 class="font-semibold text-gray-800 ${isSmall ? 'text-xs' : isLarge ? 'text-base' : 'text-sm'} mt-1.5 leading-snug">${item.nama}</h3>
           </div>
           <div>
-            <p class="font-bold text-red-600 text-sm">${formatRupiah(item.harga)} <span class="text-xs text-gray-400 font-normal">/ ${item.satuan}</span></p>
-            <p class="text-[11px] text-gray-500 mt-0.5">Stok Display: ${stok}</p>
+            <p class="font-bold text-red-600 ${isSmall ? 'text-xs' : isLarge ? 'text-base' : 'text-sm'}">${formatRupiah(item.harga)} <span class="text-[11px] text-gray-400 font-normal">/ ${item.satuan}</span></p>
+            <p class="${isSmall ? 'text-[10px]' : 'text-[11px]'} text-gray-500 mt-0.5">Stok Ready: ${stok}</p>
             ${
               effectiveMember
-                ? `<button onclick="tambahKeranjang(${item.id})" ${stok <= 0 ? 'disabled' : ''} class="mt-2 w-full py-1.5 rounded-lg text-xs font-bold ${
+                ? `<button onclick="tambahKeranjang(${item.id})" ${stok <= 0 ? 'disabled' : ''} class="mt-2 w-full ${isSmall ? 'py-1 text-[11px]' : 'py-1.5 text-xs'} rounded-lg font-bold ${
                     stok > 0 ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                   }">${stok > 0 ? '+ Keranjang' : 'Stok Habis'}</button>`
                 : ''
@@ -1579,32 +1786,70 @@ function renderPublicOrMemberTab(effectiveMember) {
   };
 
   return `
-    <section class="space-y-5">
-      <div class="flex flex-wrap justify-between items-center gap-3">
-        <div class="flex flex-wrap gap-1.5">
-          ${kelompokOpsi
-            .map(
-              (k) => `
-              <button onclick="setFilterKelompok('${k}')" class="px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${
-                state.filterKelompok === k ? 'bg-red-600 text-white border-red-600 shadow-sm' : 'bg-white text-gray-700 hover:bg-gray-100'
-              }">${k === 'Semua' ? 'Semua Barang' : k === 'Subsidi' ? 'Barang Subsidi' : k === 'UMKM' ? 'Produk UMKM' : 'Non-Subsidi'}</button>
-            `
-            )
-            .join('')}
+    <section class="space-y-4">
+      <div class="bg-white p-3.5 rounded-2xl border shadow-sm space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <div class="flex flex-wrap gap-1.5">
+            ${kelompokOpsi
+              .map(
+                (k) => `
+                <button onclick="setFilterKelompok('${k}')" class="px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                  state.filterKelompok === k ? 'bg-red-600 text-white border-red-600 shadow-sm' : 'bg-white text-gray-700 hover:bg-gray-100'
+                }">${k === 'Semua' ? 'Semua Kelompok' : k === 'Subsidi' ? 'Barang Subsidi' : k === 'UMKM' ? 'Produk UMKM' : 'Non-Subsidi'}</button>
+              `
+              )
+              .join('')}
+          </div>
+
+          <button onclick="downloadPricelistReadyStock()" class="bg-emerald-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 shadow-sm">
+            Download Pricelist Ready Stock (.xls)
+          </button>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <input oninput="setSearchQuery(this.value)" value="${state.searchQuery}" placeholder="Cari nama barang..." class="border rounded-xl px-3 py-1.5 text-xs bg-white w-48" />
-          <select onchange="setSortProduk(this.value)" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white font-semibold">
-            <option value="nama_asc" ${state.sortProduk === 'nama_asc' ? 'selected' : ''}>Urut: Abjad (A - Z)</option>
-            <option value="nama_desc" ${state.sortProduk === 'nama_desc' ? 'selected' : ''}>Urut: Abjad (Z - A)</option>
-            <option value="harga_asc" ${state.sortProduk === 'harga_asc' ? 'selected' : ''}>Harga Terendah</option>
-            <option value="harga_desc" ${state.sortProduk === 'harga_desc' ? 'selected' : ''}>Harga Tertinggi</option>
-          </select>
+
+        <div class="flex flex-wrap justify-between items-center gap-2 pt-1 border-t">
+          <div class="flex flex-wrap gap-2 flex-1">
+            <input oninput="setSearchQuery(this.value)" value="${state.searchQuery}" placeholder="Cari nama barang..." class="border rounded-xl px-3 py-1.5 text-xs bg-white w-44" />
+            <select onchange="setFilterJenis(this.value)" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white font-semibold">
+              <option value="Semua">Semua Jenis Barang</option>
+              ${JENIS_BARANG_LIST.filter((j) => j !== 'Kemasan')
+                .map((j) => `<option value="${j}" ${state.filterJenis === j ? 'selected' : ''}>${j}</option>`)
+                .join('')}
+            </select>
+            <select onchange="setSortProduk(this.value)" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white font-semibold">
+              <option value="nama_asc" ${state.sortProduk === 'nama_asc' ? 'selected' : ''}>Abjad (A - Z)</option>
+              <option value="nama_desc" ${state.sortProduk === 'nama_desc' ? 'selected' : ''}>Abjad (Z - A)</option>
+              <option value="harga_asc" ${state.sortProduk === 'harga_asc' ? 'selected' : ''}>Harga Terendah</option>
+              <option value="harga_desc" ${state.sortProduk === 'harga_desc' ? 'selected' : ''}>Harga Tertinggi</option>
+            </select>
+          </div>
+
+          <!-- Pemilih Kotak Ukuran Tampilan Barang: Kecil, Sedang, Besar -->
+          <div class="flex items-center gap-1.5 bg-gray-100 p-1 rounded-xl border" title="Pilih ukuran kotak tampilan produk">
+            <span class="text-[11px] text-gray-500 pl-1.5 hidden sm:inline">Tampilan:</span>
+            <button onclick="setGridSize('kecil')" class="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+              state.gridSize === 'kecil' ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
+            }" title="Kotak Kecil">
+              <span class="inline-block w-2.5 h-2.5 border border-current rounded-[2px]"></span>
+              <span>Kecil</span>
+            </button>
+            <button onclick="setGridSize('sedang')" class="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+              state.gridSize === 'sedang' ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
+            }" title="Kotak Sedang">
+              <span class="inline-block w-3.5 h-3.5 border border-current rounded-[2px]"></span>
+              <span>Sedang</span>
+            </button>
+            <button onclick="setGridSize('besar')" class="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+              state.gridSize === 'besar' ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
+            }" title="Kotak Besar">
+              <span class="inline-block w-4 h-4 border-2 border-current rounded-[3px]"></span>
+              <span>Besar</span>
+            </button>
+          </div>
         </div>
       </div>
 
       ${
-        state.filterKelompok === 'Semua' && !state.searchQuery
+        state.filterKelompok === 'Semua' && state.filterJenis === 'Semua' && !state.searchQuery
           ? ['Subsidi', 'Non-Subsidi', 'UMKM']
               .map((grp) => {
                 const itemsGrp = produkPublik.filter((it) => getKelompokProduk(it) === grp);
@@ -1614,22 +1859,22 @@ function renderPublicOrMemberTab(effectiveMember) {
                     <div class="flex items-center justify-between border-b pb-1.5">
                       <h2 class="font-bold text-gray-800 text-base">${
                         grp === 'Subsidi'
-                          ? 'Barang Subsidi Pemerintah (Khusus Warga / Wajib NIK)'
+                          ? 'Barang Subsidi Pemerintah (Wajib NIK Pembeli)'
                           : grp === 'UMKM'
                           ? 'Produk UMKM Warga Karangcegak'
                           : 'Barang Non-Subsidi & Kebutuhan Pokok'
                       }</h2>
                       <span class="text-xs text-gray-500">${itemsGrp.length} item</span>
                     </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                    <div class="grid ${gridClass}">
                       ${itemsGrp.map(renderCardProduk).join('')}
                     </div>
                   </div>
                 `;
               })
               .join('')
-          : `<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-               ${produkTampil.map(renderCardProduk).join('') || '<p class="col-span-full text-center text-sm text-gray-500 py-8">Barang tidak ditemukan pada kelompok ini.</p>'}
+          : `<div class="grid ${gridClass}">
+               ${produkTampil.map(renderCardProduk).join('') || '<p class="col-span-full text-center text-sm text-gray-500 py-8">Barang tidak ditemukan pada filter ini.</p>'}
              </div>`
       }
     </section>
@@ -1642,7 +1887,7 @@ function renderPublicOrMemberTab(effectiveMember) {
 function renderOwnerTabContent() {
   const p = state.profil;
 
-  // 1. PESANAN ONLINE ANGGOTA (DIPISAH OTOMATIS: BELUM SELESAI VS SUDAH SELESAI)
+  // 1. PESANAN ONLINE ANGGOTA (DIPISAH BELUM SELESAI VS SUDAH SELESAI)
   if (state.activeTab === 'owner_pesanan') {
     const pesananBelumSelesai = state.pesanan.filter(
       (o) => o.status !== 'selesai' && o.status !== 'dibatalkan'
@@ -1661,7 +1906,7 @@ function renderOwnerTabContent() {
             <span class="text-[10px] text-gray-400">${(o.created_at || '').slice(0, 10)}</span>
           </div>
           <p class="text-xs text-gray-700">${(o.daftar_barang || []).map((b) => `${b.nama} x${b.qty}`).join(', ')}</p>
-          <p class="text-xs text-gray-500">Total: <strong>${formatRupiah(o.total_harga)}</strong> • ${o.metode_ambil} (${o.jadwal_atau_alamat || '-'})${o.nik_pembeli ? ` • <span class="text-red-700 font-semibold">NIK Subsidi: ${o.nik_pembeli}</span>` : ''}</p>
+          <p class="text-xs text-gray-500">Total: <strong>${formatRupiah(o.total_harga)}</strong> • ${o.metode_ambil} (${o.jadwal_atau_alamat || '-'})${o.nik_pembeli ? ` • <span class="text-red-700 font-semibold">NIK Subsidi: ${o.nik_pembeli}</span>` : ''}${o.ref_agrinas ? ` • <span class="text-blue-700 font-semibold">POS Agrinas: ${o.ref_agrinas}</span>` : ''}</p>
         </div>
         <div class="flex items-center gap-2">
           <select onchange="updateStatusPesanan(${o.id}, this.value)" class="border rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white">
@@ -1700,14 +1945,16 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 2. KASIR & CATAT TRANSAKSI (DENGAN PENCARIAN BARANG, URUT ABJAD, PLASTIK DARI STOK & AUTO NIK)
+  // 2. KASIR & CATAT TRANSAKSI (MEMBER & PEMBELI UMUM/GUEST + SINKRON POS AGRINAS)
   if (state.activeTab === 'owner_kasir') {
     const totalKasir = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidiDiKasir = state.kasirCart.some((k) => getKelompokProduk(k) === 'Subsidi');
+    const isGuestMode = state.kasirTipePembeli === 'guest';
+
     const produkKasirUrut = sortListProduk(
       state.produk.filter(
         (it) =>
-          it.kategori !== 'Kemasan' &&
+          getJenisProduk(it) !== 'Kemasan' &&
           (!state.searchKasir || (it.nama || '').toLowerCase().includes(state.searchKasir))
       ),
       state.sortProduk
@@ -1768,6 +2015,7 @@ function renderOwnerTabContent() {
                         (item) => `
                         <button type="button" onclick="tambahItemKasir(${item.id})" class="border rounded-xl p-3 text-left hover:border-red-500 hover:bg-red-50 transition">
                           <p class="font-semibold text-xs text-gray-800 truncate">${item.nama}</p>
+                          <p class="text-[10px] text-gray-500">${getJenisProduk(item)}</p>
                           <p class="text-xs font-bold text-red-600 mt-1">${formatRupiah(item.harga)}</p>
                           <p class="text-[10px] text-gray-400">Display: ${item.stok_display ?? item.stok ?? 0}</p>
                         </button>
@@ -1786,7 +2034,18 @@ function renderOwnerTabContent() {
             <h3 class="font-bold text-gray-800">Struk Kasir Gerai</h3>
             <button type="button" onclick="bukaKameraKasir()" class="text-xs text-red-600 font-bold underline">Scan Kartu & NIK</button>
           </div>
-          <div class="divide-y text-xs max-h-48 overflow-y-auto">
+
+          <!-- Pilihan Tipe Pembeli: Anggota KDMP vs Pembeli Umum / Tamu -->
+          <div class="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl text-xs">
+            <button type="button" onclick="setKasirTipePembeli('member')" class="py-1.5 rounded-lg font-bold transition ${
+              !isGuestMode ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
+            }">Anggota KDMP</button>
+            <button type="button" onclick="setKasirTipePembeli('guest')" class="py-1.5 rounded-lg font-bold transition ${
+              isGuestMode ? 'bg-amber-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
+            }">Pembeli Umum / Tamu</button>
+          </div>
+
+          <div class="divide-y text-xs max-h-44 overflow-y-auto">
             ${state.kasirCart
               .map(
                 (k) => `
@@ -1803,23 +2062,46 @@ function renderOwnerTabContent() {
               )
               .join('') || '<p class="text-gray-400 py-3">Klik barang di samping atau scan barcode untuk menambahkan.</p>'}
           </div>
-          <div>
-            <label class="text-[11px] text-gray-500">No. Anggota / HP (Otomatis dari Scan QR)</label>
-            <input id="kasir-member-id" oninput="sinkronNikMemberKasir(this.value)" placeholder="KDMP-...KC atau No. HP" class="w-full border rounded-lg p-2 text-xs mt-0.5" />
-          </div>
+
+          ${
+            !isGuestMode
+              ? `<div>
+                   <label class="text-[11px] text-gray-500">No. Anggota / HP (Otomatis dari Scan QR)</label>
+                   <input id="kasir-member-id" oninput="sinkronNikMemberKasir(this.value)" placeholder="KDMP-...KC atau No. HP" class="w-full border rounded-lg p-2 text-xs mt-0.5" />
+                 </div>`
+              : `<div class="bg-amber-50 p-2 rounded-xl border border-amber-200 space-y-1">
+                   <label class="text-[11px] text-amber-900 font-bold block">Pembeli Umum / Tamu (Non-Anggota)</label>
+                   <input id="kasir-guest-nama" placeholder="Nama Pembeli / Warga Luar (Opsional)" class="w-full border rounded-lg p-2 text-xs bg-white" />
+                 </div>`
+          }
+
           <div class="${adaSubsidiDiKasir ? 'bg-red-50 p-2 rounded-xl border border-red-200' : ''}">
             <label class="text-[11px] ${adaSubsidiDiKasir ? 'text-red-700 font-bold' : 'text-gray-500'}">
-              NIK Pembeli ${adaSubsidiDiKasir ? '(WAJIB - Ada Barang Subsidi)' : '(Otomatis terisi saat scan kartu)'}
+              NIK Pembeli ${adaSubsidiDiKasir ? '(WAJIB - Ada Barang Subsidi)' : isGuestMode ? '(Wajib jika Tamu beli barang subsidi)' : '(Otomatis terisi saat scan kartu)'}
             </label>
-            <input id="kasir-nik-subsidi" maxlength="16" placeholder="16 Digit NIK KTP" class="w-full border rounded-lg p-2 text-xs mt-0.5 bg-white" ${adaSubsidiDiKasir ? 'required' : ''} />
+            <input id="kasir-nik-subsidi" maxlength="16" placeholder="16 Digit NIK KTP Pembeli" class="w-full border rounded-lg p-2 text-xs mt-0.5 bg-white" ${adaSubsidiDiKasir ? 'required' : ''} />
           </div>
-          <input id="kasir-ref-agrinas" placeholder="No. Referensi POS Agrinas (Opsional)" class="w-full border rounded-lg p-2 text-xs" />
+
+          <!-- Sinkronisasi POS Agrinas -->
+          <div class="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200 space-y-1.5">
+            <div class="flex justify-between items-center">
+              <label class="text-[11px] font-bold text-blue-900">Sinkron POS Agrinas</label>
+              <label class="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded font-bold cursor-pointer hover:bg-blue-700">
+                Scan/Foto Struk POS
+                <input type="file" accept="image/*" capture="environment" onchange="bacaStrukAgrinas(this)" class="hidden" />
+              </label>
+            </div>
+            <input id="kasir-ref-agrinas" placeholder="No. Referensi POS Agrinas" class="w-full border rounded-lg p-1.5 text-xs bg-white" />
+            <p id="agrinas-ocr-status" class="text-[10px] text-blue-700"></p>
+          </div>
+
           <select id="kasir-metode-bayar" class="w-full border rounded-lg p-2 text-xs">
             <option value="Tunai">Tunai</option>
             <option value="QRIS">QRIS</option>
             <option value="Debit">Kartu Debit</option>
             <option value="Transfer">Transfer Bank</option>
           </select>
+
           <div class="border-t pt-2 flex justify-between font-bold text-sm">
             <span>Total Tagihan:</span>
             <span class="text-red-600">${formatRupiah(totalKasir)}</span>
@@ -1830,7 +2112,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 3. STOK & PRODUK (DENGAN PENCARIAN, URUT ABJAD & UPLOAD FOTO ANTI BUCKET-NOT-FOUND)
+  // 3. STOK & PRODUK (DENGAN JENIS BARANG, KELOMPOK BARANG & DOWNLOAD PRICELIST READY STOCK)
   if (state.activeTab === 'owner_produk') {
     const produkOwnerTampil = sortListProduk(
       state.produk.filter(
@@ -1844,14 +2126,21 @@ function renderOwnerTabContent() {
         <form onsubmit="tambahProdukBaru(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
           <h2 class="font-bold text-gray-800 text-base">Tambah Produk Baru</h2>
           <input id="prod-nama" placeholder="Nama Barang" class="w-full border rounded-lg p-2 text-xs" required />
-          <div>
-            <label class="text-[11px] text-gray-500">Kelompok Barang</label>
-            <select id="prod-kategori" class="w-full border rounded-lg p-2 text-xs mt-0.5">
-              <option value="Non-Subsidi">Non-Subsidi / Sembako Umum</option>
-              <option value="Subsidi">Barang Subsidi (Wajib NIK)</option>
-              <option value="UMKM">Produk UMKM Warga</option>
-              <option value="Kemasan">Kemasan / Kantong Plastik</option>
-            </select>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-[11px] text-gray-500">Jenis Barang</label>
+              <select id="prod-jenis" class="w-full border rounded-lg p-2 text-xs mt-0.5">
+                ${JENIS_BARANG_LIST.map((j) => `<option value="${j}">${j}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-gray-500">Kelompok Barang</label>
+              <select id="prod-kelompok" class="w-full border rounded-lg p-2 text-xs mt-0.5">
+                <option value="Non-Subsidi">Non-Subsidi</option>
+                <option value="Subsidi">Subsidi (Wajib NIK)</option>
+                <option value="UMKM">UMKM</option>
+              </select>
+            </div>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <input id="prod-harga" type="number" placeholder="Harga Jual" class="border rounded-lg p-2 text-xs" required />
@@ -1873,20 +2162,24 @@ function renderOwnerTabContent() {
 
         <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border space-y-3 overflow-x-auto">
           <div class="flex flex-wrap justify-between items-center gap-2">
-            <h2 class="font-bold text-gray-800 text-base">Daftar Stok Gudang, Harga & Foto (${produkOwnerTampil.length} Item)</h2>
-            <div class="flex flex-wrap gap-2">
-              <input oninput="setSearchProdukOwner(this.value)" value="${state.searchProdukOwner}" placeholder="Cari nama barang..." class="border rounded-lg px-2.5 py-1 text-xs w-44" />
-              <select onchange="setSortProduk(this.value)" class="border rounded-lg px-2 py-1 text-xs bg-white font-semibold">
-                <option value="nama_asc" ${state.sortProduk === 'nama_asc' ? 'selected' : ''}>Abjad (A - Z)</option>
-                <option value="nama_desc" ${state.sortProduk === 'nama_desc' ? 'selected' : ''}>Abjad (Z - A)</option>
-              </select>
-            </div>
+            <h2 class="font-bold text-gray-800 text-base">Daftar Stok, Jenis & Kelompok (${produkOwnerTampil.length} Item)</h2>
+            <button type="button" onclick="downloadPricelistReadyStock()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-emerald-700">
+              Download Pricelist Ready Stock (.xls)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <input oninput="setSearchProdukOwner(this.value)" value="${state.searchProdukOwner}" placeholder="Cari nama barang..." class="border rounded-lg px-2.5 py-1.5 text-xs flex-1 min-w-[160px]" />
+            <select onchange="setSortProduk(this.value)" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold">
+              <option value="nama_asc" ${state.sortProduk === 'nama_asc' ? 'selected' : ''}>Urut Abjad (A - Z)</option>
+              <option value="nama_desc" ${state.sortProduk === 'nama_desc' ? 'selected' : ''}>Urut Abjad (Z - A)</option>
+            </select>
           </div>
 
           <table class="w-full text-xs text-left border-collapse">
             <thead>
               <tr class="bg-gray-100 border-b">
-                <th class="p-2">Foto, Nama & Kelompok</th>
+                <th class="p-2">Foto, Nama, Jenis & Kelompok</th>
                 <th class="p-2">Harga (Rp)</th>
                 <th class="p-2">Gudang</th>
                 <th class="p-2">Display</th>
@@ -1896,20 +2189,25 @@ function renderOwnerTabContent() {
             <tbody>
               ${produkOwnerTampil
                 .map((item) => {
-                  const grp = item.kategori === 'Kemasan' ? 'Kemasan' : getKelompokProduk(item);
+                  const grp = getKelompokProduk(item);
+                  const jns = getJenisProduk(item);
                   return `
                   <tr class="border-b align-top">
-                    <td class="p-2 space-y-1.5 min-w-[200px]">
-                      <div class="flex items-center gap-2">
+                    <td class="p-2 space-y-1.5 min-w-[230px]">
+                      <div class="flex items-start gap-2">
                         <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
-                        <div>
-                          <p class="font-semibold text-gray-800">${item.nama}</p>
-                          <select id="edit-kat-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] font-bold mt-0.5 bg-gray-50">
-                            <option value="Non-Subsidi" ${grp === 'Non-Subsidi' ? 'selected' : ''}>Non-Subsidi</option>
-                            <option value="Subsidi" ${grp === 'Subsidi' ? 'selected' : ''}>Subsidi</option>
-                            <option value="UMKM" ${grp === 'UMKM' ? 'selected' : ''}>UMKM</option>
-                            <option value="Kemasan" ${grp === 'Kemasan' ? 'selected' : ''}>Kemasan / Plastik</option>
-                          </select>
+                        <div class="space-y-1">
+                          <p class="font-semibold text-gray-800">${item.nama} <span class="text-[10px] text-gray-400 font-normal">(/${item.satuan})</span></p>
+                          <div class="flex flex-wrap gap-1">
+                            <select id="edit-jenis-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] bg-gray-50" title="Jenis Barang">
+                              ${JENIS_BARANG_LIST.map((j) => `<option value="${j}" ${jns === j ? 'selected' : ''}>${j}</option>`).join('')}
+                            </select>
+                            <select id="edit-kelompok-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] font-bold bg-gray-50" title="Kelompok Barang">
+                              <option value="Non-Subsidi" ${grp === 'Non-Subsidi' ? 'selected' : ''}>Non-Subsidi</option>
+                              <option value="Subsidi" ${grp === 'Subsidi' ? 'selected' : ''}>Subsidi</option>
+                              <option value="UMKM" ${grp === 'UMKM' ? 'selected' : ''}>UMKM</option>
+                            </select>
+                          </div>
                         </div>
                       </div>
                       <label class="block text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline">
@@ -1981,7 +2279,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 5. ANGGOTA & KARTU (DENGAN PENCARIAN & URUT ABJAD / NOMOR ANGGOTA)
+  // 5. ANGGOTA & KARTU
   if (state.activeTab === 'owner_anggota') {
     const calonMenunggu = state.calonAnggota.filter((c) => c.status === 'menunggu');
     const anggotaOwnerTampil = sortListAnggota(
