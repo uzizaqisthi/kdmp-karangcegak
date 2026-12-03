@@ -1,7 +1,4 @@
 import { supabase, formatRupiah } from './config.js';
-import { downloadCardPNG } from './card-studio.js';
-import { downloadExcelKeuangan, downloadExcelAnggota } from './excel-export.js';
-import { startKasirScanner, stopKasirScanner } from './scanner.js';
 
 const isOwnerPortal = () => window.location.pathname.toLowerCase().startsWith('/owner');
 
@@ -15,6 +12,32 @@ const JENIS_BARANG_LIST = [
   'Lain-lain',
   'Kemasan'
 ];
+
+// Logo Vektor Kopdes Merah Putih Karangcegak untuk Header
+function renderLogoKopdes(sizeClass = 'w-10 h-10') {
+  return `
+    <div class="${sizeClass} bg-white rounded-xl p-1 shadow-sm border border-red-200 flex items-center justify-center shrink-0">
+      <svg viewBox="0 0 120 120" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
+        <!-- Bendera Merah Putih -->
+        <path d="M40 8 Q50 5 58 8 L58 17 Q50 14 40 17 Z" fill="#dc2626"/>
+        <path d="M40 17 Q50 14 58 17 L58 25 Q50 22 40 25 Z" fill="#ffffff" stroke="#9ca3af" stroke-width="1"/>
+        <rect x="57" y="6" width="3" height="24" rx="1.5" fill="#dc2626"/>
+        <!-- Atap & Dinding Rumah Merah -->
+        <path d="M12 52 L60 24 L60 72 L53 72 L53 36 L22 54 L22 86 L104 86 A4 4 0 0 1 104 94 L14 94 L14 56 Z" fill="#dc2626"/>
+        <!-- Jendela 4 Kotak -->
+        <rect x="31" y="54" width="7" height="7" fill="#374151"/>
+        <rect x="40" y="54" width="7" height="7" fill="#374151"/>
+        <rect x="31" y="63" width="7" height="7" fill="#374151"/>
+        <rect x="40" y="63" width="7" height="7" fill="#374151"/>
+        <!-- Teks KOP DES KEL -->
+        <text x="65" y="45" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">KOP</text>
+        <text x="65" y="61" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">DES</text>
+        <text x="65" y="77" font-family="Arial, sans-serif" font-weight="900" font-size="17" fill="#dc2626">KEL</text>
+        <text x="14" y="109" font-family="Arial, sans-serif" font-weight="900" font-size="11.5" fill="#1f2937">MERAH PUTIH</text>
+      </svg>
+    </div>
+  `;
+}
 
 let state = {
   role: 'guest', // 'guest' | 'member' | 'owner'
@@ -33,20 +56,246 @@ let state = {
   riwayatOpname: [],
   keranjang: [],
   kasirCart: [],
-  // Filter, Pencarian, Urutan & Ukuran Grid
   searchQuery: '',
   sortProduk: 'nama_asc',
-  filterKelompok: 'Semua', // 'Semua' | 'Subsidi' | 'Non-Subsidi' | 'UMKM'
+  filterKelompok: 'Semua',
   filterJenis: 'Semua',
-  gridSize: 'sedang', // 'kecil' | 'sedang' | 'besar'
+  gridSize: 'sedang',
   searchKasir: '',
   searchProdukOwner: '',
   searchAnggota: '',
   sortAnggota: 'nomor_asc',
-  kasirTipePembeli: 'member' // 'member' | 'guest'
+  kasirTipePembeli: 'member',
+  editingAnggotaId: null
 };
 
-// Helper kelompok barang: Subsidi, Non-Subsidi, UMKM
+// ============================================================================
+// GENERATOR KARTU ANGGOTA PNG HD (ANTI PUTIH POLOS)
+// ============================================================================
+async function downloadCardPNG(member, namaGerai) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1012;
+  canvas.height = 638;
+  const ctx = canvas.getContext('2d');
+
+  // Latar belakang putih bersih + gradasi lembut merah di bawah
+  const bgGrad = ctx.createLinearGradient(0, 0, 1012, 638);
+  bgGrad.addColorStop(0, '#ffffff');
+  bgGrad.addColorStop(0.65, '#fff5f5');
+  bgGrad.addColorStop(1, '#fee2e2');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1012, 638);
+
+  // Header Merah Koperasi
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(0, 0, 1012, 165);
+
+  // Garis Emas Pemisah Header
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 165, 1012, 12);
+
+  // Bingkai Emas Kartu
+  ctx.strokeStyle = '#d97706';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 1002, 628);
+
+  // Kotak Putih Logo di Header
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.roundRect(42, 26, 112, 112, 18);
+  ctx.fill();
+
+  // Gambar Ikon Rumah + Bendera Merah Putih di dalam kotak logo
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(88, 36, 18, 9);
+  ctx.fillStyle = '#e5e7eb';
+  ctx.fillRect(88, 45, 18, 9);
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.moveTo(54, 76);
+  ctx.lineTo(98, 48);
+  ctx.lineTo(98, 114);
+  ctx.lineTo(138, 114);
+  ctx.lineTo(138, 123);
+  ctx.lineTo(62, 123);
+  ctx.lineTo(62, 82);
+  ctx.closePath();
+  ctx.fill();
+
+  // Teks Judul Kopdes di Header
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px Arial, sans-serif';
+  ctx.fillText((namaGerai || 'KOPERASI DESA MERAH PUTIH KARANGCEGAK').toUpperCase(), 178, 76);
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 21px Arial, sans-serif';
+  ctx.fillText('KARTU TANDA ANGGOTA & LOYALTY MEMBER RESMI', 178, 116);
+
+  // Data Anggota
+  ctx.fillStyle = '#6b7280';
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillText('NOMOR ANGGOTA', 48, 232);
+
+  ctx.fillStyle = '#991b1b';
+  ctx.font = 'bold 42px Courier New, monospace';
+  ctx.fillText(member.nomor_anggota || 'KDMP-0000000KC', 48, 280);
+
+  ctx.fillStyle = '#6b7280';
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillText('NAMA LENGKAP', 48, 342);
+
+  ctx.fillStyle = '#111827';
+  ctx.font = 'bold 34px Arial, sans-serif';
+  ctx.fillText((member.nama || '-').toUpperCase(), 48, 384);
+
+  ctx.fillStyle = '#6b7280';
+  ctx.font = 'bold 18px Arial, sans-serif';
+  ctx.fillText('ALAMAT DOMISILI', 48, 442);
+
+  ctx.fillStyle = '#374151';
+  ctx.font = '24px Arial, sans-serif';
+  const alamatText = (member.alamat || 'Desa Karangcegak, Kec. Sumbang').slice(0, 44);
+  ctx.fillText(alamatText, 48, 478);
+
+  // Footer Kartu
+  ctx.fillStyle = '#991b1b';
+  ctx.font = 'bold 20px Arial, sans-serif';
+  ctx.fillText('Desa Karangcegak, Kec. Sumbang, Kab. Banyumas', 48, 582);
+
+  // Kotak Putih QR Code di Sisi Kanan
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#fca5a5';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(710, 225, 250, 250, 20);
+  ctx.fill();
+  ctx.stroke();
+
+  // Muat QR Code dengan crossOrigin='anonymous' agar canvas tidak blank
+  const qrData = encodeURIComponent(member.nomor_anggota || 'KDMP-KARANGCEGAK');
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${qrData}`;
+
+  await new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      ctx.drawImage(img, 725, 240, 220, 220);
+      resolve();
+    };
+    img.onerror = () => {
+      // Fallback kotak kode jika offline
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 20px Courier New, monospace';
+      ctx.fillText('SCAN ID:', 775, 340);
+      ctx.fillText(member.nomor_anggota || 'KDMP', 745, 375);
+      resolve();
+    };
+    img.src = qrUrl;
+  });
+
+  ctx.fillStyle = '#4b5563';
+  ctx.font = 'bold 17px Arial, sans-serif';
+  ctx.fillText('Tunjukkan QR ke Kasir Gerai', 718, 508);
+
+  const link = document.createElement('a');
+  link.download = `Kartu-Anggota-${member.nomor_anggota || member.nama}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+// ============================================================================
+// EKSPOR EXCEL (ANGGOTA & KEUANGAN)
+// ============================================================================
+function downloadExcelAnggota(listAnggota) {
+  const rows = listAnggota
+    .map(
+      (a, idx) => `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>${a.nomor_anggota || '-'}</td>
+        <td>${a.nama || '-'}</td>
+        <td>'${a.nik || '-'}</td>
+        <td>${a.no_hp || '-'}</td>
+        <td>${a.alamat || '-'}</td>
+        <td style="text-align:right;">${a.poin || 0}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+      <head><meta charset="UTF-8" /></head>
+      <body>
+        <table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">
+          <thead>
+            <tr><th colspan="7" style="background:#b91c1c;color:#fff;font-size:13pt;">DAFTAR ANGGOTA KOPERASI DESA MERAH PUTIH KARANGCEGAK</th></tr>
+            <tr style="background:#f3f4f6;font-weight:bold;">
+              <th>No</th><th>Nomor Anggota</th><th>Nama Lengkap</th><th>NIK</th><th>No. HP</th><th>Alamat</th><th>Saldo Poin</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </body>
+    </html>
+  `;
+  const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Daftar-Anggota-KDMP-${new Date().toISOString().slice(0, 10)}.xls`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function downloadExcelKeuangan(rows, periode) {
+  const bodyHtml = rows
+    .map(
+      (r, idx) => `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>${r.tanggal || '-'}</td>
+        <td>${r.nama_barang}</td>
+        <td style="text-align:center;">${r.qty}</td>
+        <td>${r.satuan}</td>
+        <td style="text-align:right;">${Number(r.harga_satuan || 0)}</td>
+        <td style="text-align:right;">${Number(r.debet || 0)}</td>
+        <td style="text-align:right;">${Number(r.kredit || 0)}</td>
+        <td>${r.metode_bayar || '-'}</td>
+        <td>${r.keterangan || '-'}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+      <head><meta charset="UTF-8" /></head>
+      <body>
+        <table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">
+          <thead>
+            <tr><th colspan="10" style="background:#b91c1c;color:#fff;font-size:13pt;">LAPORAN KEUANGAN GERAI KDMP KARANGCEGAK (${periode})</th></tr>
+            <tr style="background:#f3f4f6;font-weight:bold;">
+              <th>No</th><th>Tanggal</th><th>Uraian / Nama Barang</th><th>Qty</th><th>Satuan</th><th>Harga Satuan</th><th>Pemasukan (Debet)</th><th>Pengeluaran (Kredit)</th><th>Metode</th><th>Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>${bodyHtml}</tbody>
+        </table>
+      </body>
+    </html>
+  `;
+  const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Laporan-Keuangan-KDMP-${periode}.xls`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ============================================================================
+// HELPER KATEGORI, JENIS & URUTAN
+// ============================================================================
 function getKelompokProduk(item) {
   if (item.is_subsidi || (item.kelompok_barang || '').toLowerCase() === 'subsidi' || (item.kategori || '').toLowerCase() === 'subsidi') {
     return 'Subsidi';
@@ -57,7 +306,6 @@ function getKelompokProduk(item) {
   return 'Non-Subsidi';
 }
 
-// Helper jenis barang: Sembako, Pupuk, Bahan Makanan, Peralatan Rumah Tangga, Snack, Kebutuhan Rumah Tangga, Lain-lain
 function getJenisProduk(item) {
   if (item.jenis_barang && JENIS_BARANG_LIST.includes(item.jenis_barang)) {
     return item.jenis_barang;
@@ -74,26 +322,16 @@ function getJenisProduk(item) {
 
 function sortListProduk(list, mode) {
   const arr = [...list];
-  if (mode === 'nama_desc') {
-    return arr.sort((a, b) => (b.nama || '').localeCompare(a.nama || '', 'id'));
-  }
-  if (mode === 'harga_asc') {
-    return arr.sort((a, b) => Number(a.harga || 0) - Number(b.harga || 0));
-  }
-  if (mode === 'harga_desc') {
-    return arr.sort((a, b) => Number(b.harga || 0) - Number(a.harga || 0));
-  }
+  if (mode === 'nama_desc') return arr.sort((a, b) => (b.nama || '').localeCompare(a.nama || '', 'id'));
+  if (mode === 'harga_asc') return arr.sort((a, b) => Number(a.harga || 0) - Number(b.harga || 0));
+  if (mode === 'harga_desc') return arr.sort((a, b) => Number(b.harga || 0) - Number(a.harga || 0));
   return arr.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id'));
 }
 
 function sortListAnggota(list, mode) {
   const arr = [...list];
-  if (mode === 'nama_asc') {
-    return arr.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id'));
-  }
-  if (mode === 'nama_desc') {
-    return arr.sort((a, b) => (b.nama || '').localeCompare(a.nama || '', 'id'));
-  }
+  if (mode === 'nama_asc') return arr.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id'));
+  if (mode === 'nama_desc') return arr.sort((a, b) => (b.nama || '').localeCompare(a.nama || '', 'id'));
   return arr.sort((a, b) => (a.nomor_anggota || '').localeCompare(b.nomor_anggota || '', 'id'));
 }
 
@@ -649,7 +887,7 @@ window.tukarHadiahMember = async (hadiahId) => {
 };
 
 // ============================================================================
-// AKSI OWNER (PESANAN, KASIR MEMBER/GUEST, SINKRON POS AGRINAS, PRODUK, DLL)
+// AKSI OWNER (PESANAN, KASIR, SINKRON POS AGRINAS, PRODUK, EDIT & HAPUS ANGGOTA)
 // ============================================================================
 window.updateStatusPesanan = async (pesananId, statusBaru) => {
   const pesanan = state.pesanan.find((p) => p.id === pesananId);
@@ -753,7 +991,6 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
   });
 };
 
-// Sinkronisasi Foto / Screenshot Struk Tablet POS Agrinas
 // Sinkronisasi Foto Struk Cetak & Layar Detail Transaksi POS Agrinas (Ter-kalibrasi)
 window.bacaStrukAgrinas = async (inputEl) => {
   const file = inputEl?.files?.[0];
@@ -776,7 +1013,6 @@ window.bacaStrukAgrinas = async (inputEl) => {
     const { data: { text } } = await window.Tesseract.recognize(file, 'eng+ind');
     const cleanText = text.replace(/[|]/g, 'I');
 
-    // 1. Deteksi Nomor Invoice / Transaksi khas POS Agrinas: CO-DDMMYY-03954-XXXXXX
     const matchAgrinas =
       cleanText.match(/C[O0][-\s]?(\d{6})[-\s]?([O0]3954|\d{5})[-\s]?(\d{5,7})/i) ||
       cleanText.match(/(?:INVOICE|NO\.?\s*TRANSAKSI|DETAIL\s*TRANSAKSI)[:\s#-]*([A-Z0-9-]{8,25})/i);
@@ -793,13 +1029,11 @@ window.bacaStrukAgrinas = async (inputEl) => {
       kodeInvoice = `CO-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-03954-${Math.floor(100000 + Math.random() * 900000)}`;
     }
 
-    // 2. Deteksi Metode Pembayaran (Tunai / QRIS / Debit)
     let metodeTerdeteksi = 'Tunai';
     if (/QRIS/i.test(cleanText)) metodeTerdeteksi = 'QRIS';
     else if (/DEBIT/i.test(cleanText)) metodeTerdeteksi = 'Debit';
     else if (/TRANSFER/i.test(cleanText)) metodeTerdeteksi = 'Transfer';
 
-    // 3. Deteksi Otomatis Item Produk & Qty dari Struk/Layar POS Agrinas
     const lines = cleanText
       .split('\n')
       .map((l) => l.trim())
@@ -807,13 +1041,11 @@ window.bacaStrukAgrinas = async (inputEl) => {
 
     const itemTerdeteksi = [];
     for (let i = 0; i < lines.length; i++) {
-      // Pola baris qty Agrinas: "1 x @17.500" atau "1 x Rp 16.000" atau "2 x 15.000"
       const qtyMatch = lines[i].match(/^(\d+)\s*[xX×]\s*(?:@|Rp\.?\s*)?[\d.,]+/);
       if (qtyMatch && i > 0) {
         const qty = parseInt(qtyMatch[1], 10) || 1;
         const namaBarisAtas = lines[i - 1].toLowerCase();
 
-        // Cocokkan nama barang dengan katalog produk KDMP
         const produkCocok = state.produk.find((p) => {
           const namaProd = (p.nama || '').toLowerCase();
           const kataKunci = namaProd.split(/\s+/).filter((w) => w.length >= 3);
@@ -827,7 +1059,6 @@ window.bacaStrukAgrinas = async (inputEl) => {
       }
     }
 
-    // 4. Terapkan hasil ke Kasir sambil menjaga input lain tetap aman
     preserveKasirInputs(() => {
       if (itemTerdeteksi.length > 0) {
         itemTerdeteksi.forEach(({ produk, qty }) => {
@@ -862,62 +1093,66 @@ window.bacaStrukAgrinas = async (inputEl) => {
   }
 };
 
-    const { data: { text } } = await window.Tesseract.recognize(file, 'eng+ind');
-    const matchRef =
-      text.match(/(?:TRX|INV|POS|AGR|NO\.?\s*STRUK|REF)[:\s#-]*([A-Z0-9-]{4,20})/i) ||
-      text.match(/\b\d{6,16}\b/);
+let html5QrInstance = null;
+window.bukaKameraKasir = async () => {
+  const modal = document.getElementById('scanner-modal');
+  if (modal) modal.classList.remove('hidden');
 
-    if (matchRef) {
-      const kode = (matchRef[1] || matchRef[0]).trim();
-      if (refInput) refInput.value = kode;
-      if (statusEl) statusEl.textContent = `Tersinkron! Kode POS Agrinas: ${kode}`;
-    } else {
-      const fallbackKode = `AGR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
-      if (refInput) refInput.value = fallbackKode;
-      if (statusEl) statusEl.textContent = `Foto terlampir. Kode otomatis: ${fallbackKode}`;
+  try {
+    if (!window.Html5Qrcode) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+        sc.onload = resolve;
+        sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
     }
+    html5QrInstance = new window.Html5Qrcode('qr-reader-box');
+    await html5QrInstance.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 230, height: 230 } },
+      (hasilScan) => {
+        window.tutupKameraKasir();
+        const member = state.anggota.find(
+          (a) => a.nomor_anggota?.toUpperCase() === hasilScan.toUpperCase()
+        );
+        if (member) {
+          state.kasirTipePembeli = 'member';
+          renderAll();
+          const inputMember = document.getElementById('kasir-member-id');
+          const inputNik = document.getElementById('kasir-nik-subsidi');
+          if (inputMember) inputMember.value = member.nomor_anggota;
+          if (inputNik && member.nik) inputNik.value = member.nik;
+          alert(`Kartu Anggota Terbaca:\n${member.nama} (${member.nomor_anggota}) • Poin: ${member.poin || 0}`);
+          return;
+        }
+        const produkCocok = state.produk.find(
+          (p) => String(p.id) === hasilScan || p.nama.toLowerCase().includes(hasilScan.toLowerCase())
+        );
+        if (produkCocok) {
+          window.tambahItemKasir(produkCocok.id);
+          return;
+        }
+        alert(`Kode terbaca: "${hasilScan}", belum cocok dengan data anggota/produk.`);
+      },
+      () => {}
+    );
   } catch (err) {
-    if (statusEl) statusEl.textContent = 'Gagal membaca otomatis, silakan ketik No. Referensi POS Agrinas secara manual.';
+    alert('Kamera tidak tersedia atau izin kamera ditolak.');
+    window.tutupKameraKasir();
   }
 };
 
-window.bukaKameraKasir = () => {
-  startKasirScanner((hasilScan) => {
-    const member = state.anggota.find(
-      (a) => a.nomor_anggota?.toUpperCase() === hasilScan.toUpperCase()
-    );
-    if (member) {
-      state.kasirTipePembeli = 'member';
-      renderAll();
-      const inputMember = document.getElementById('kasir-member-id');
-      const inputNik = document.getElementById('kasir-nik-subsidi');
-
-      if (inputMember) inputMember.value = member.nomor_anggota;
-      if (inputNik && member.nik) inputNik.value = member.nik;
-
-      const infoNik = member.nik
-        ? `\nNIK Pembeli terisi otomatis: ${member.nik}`
-        : '\n(Catatan: Data NIK anggota ini belum tersimpan)';
-      alert(`Kartu Anggota Terbaca:\n${member.nama} (${member.nomor_anggota}) • Poin: ${member.poin || 0}${infoNik}`);
-      return;
+window.tutupKameraKasir = async () => {
+  try {
+    if (html5QrInstance) {
+      await html5QrInstance.stop();
+      html5QrInstance = null;
     }
-
-    const produkCocok = state.produk.find(
-      (p) =>
-        String(p.id) === hasilScan ||
-        p.nama.toLowerCase().includes(hasilScan.toLowerCase())
-    );
-    if (produkCocok) {
-      window.tambahItemKasir(produkCocok.id);
-      return;
-    }
-
-    alert(`Kode terbaca: "${hasilScan}", tetapi belum cocok dengan data anggota maupun produk.`);
-  });
-};
-
-window.tutupKameraKasir = () => {
-  stopKasirScanner();
+  } catch (_) {}
+  const modal = document.getElementById('scanner-modal');
+  if (modal) modal.classList.add('hidden');
 };
 
 window.simpanTransaksiKasir = async (e) => {
@@ -1040,7 +1275,6 @@ window.tambahProdukBaru = async (e) => {
 
   let { error } = await supabase.from('produk').insert([payload]);
   if (error && (error.message.includes('jenis_barang') || error.message.includes('kelompok_barang'))) {
-    // Fallback jika kolom baru belum ditambahkan di tabel Supabase
     const fallbackPayload = { ...payload };
     delete fallbackPayload.jenis_barang;
     delete fallbackPayload.kelompok_barang;
@@ -1195,11 +1429,59 @@ window.tambahAnggotaManual = async (e) => {
   await initApp();
 };
 
+// EDIT & HAPUS ANGGOTA OLEH OWNER
+window.mulaiEditAnggota = (anggotaId) => {
+  state.editingAnggotaId = anggotaId;
+  renderAll();
+};
+
+window.batalEditAnggota = () => {
+  state.editingAnggotaId = null;
+  renderAll();
+};
+
+window.simpanEditAnggota = async (anggotaId) => {
+  const namaBaru = document.getElementById(`edit-ang-nama-${anggotaId}`)?.value.trim();
+  const hpBaru = document.getElementById(`edit-ang-hp-${anggotaId}`)?.value.trim();
+  const alamatBaru = document.getElementById(`edit-ang-alamat-${anggotaId}`)?.value.trim();
+  const poinBaru = Number(document.getElementById(`edit-ang-poin-${anggotaId}`)?.value || 0);
+
+  if (!namaBaru) return alert('Nama anggota tidak boleh kosong.');
+
+  const { error } = await supabase
+    .from('anggota')
+    .update({
+      nama: namaBaru,
+      no_hp: hpBaru,
+      alamat: alamatBaru,
+      poin: poinBaru
+    })
+    .eq('id', anggotaId);
+
+  if (error) return alert('Gagal menyimpan perubahan data anggota: ' + error.message);
+
+  state.editingAnggotaId = null;
+  alert(`Data anggota "${namaBaru}" berhasil diperbarui!`);
+  await initApp();
+};
+
+window.hapusAnggota = async (anggotaId, namaAnggota) => {
+  if (!confirm(`Yakin ingin menghapus anggota "${namaAnggota}" secara permanen?\n(Riwayat transaksi lama tetap tersimpan di laporan keuangan)`)) {
+    return;
+  }
+
+  const { error } = await supabase.from('anggota').delete().eq('id', anggotaId);
+  if (error) return alert('Gagal menghapus anggota: ' + error.message);
+
+  alert(`Anggota "${namaAnggota}" berhasil dihapus.`);
+  await initApp();
+};
+
 window.prosesCetakKartu = async (anggotaId, catatPemasukan = false) => {
   const member = state.anggota.find((a) => a.id === anggotaId);
   if (!member) return;
 
-  downloadCardPNG(member, state.profil.nama_gerai);
+  await downloadCardPNG(member, state.profil.nama_gerai);
 
   if (catatPemasukan) {
     const tarif = Number(state.profil.tarif_cetak_kartu || 15000);
@@ -1377,9 +1659,10 @@ function renderAll() {
       app.innerHTML = `
         <div class="min-h-screen bg-gray-100 flex items-center justify-center p-4">
           <form onsubmit="loginOwnerPortal(event)" class="bg-white max-w-sm w-full p-6 rounded-2xl shadow-md border space-y-4">
-            <div class="text-center space-y-1">
-              <span class="bg-red-600 text-white text-xs font-extrabold px-2.5 py-1 rounded">KHUSUS PENGURUS</span>
-              <h1 class="font-bold text-lg text-gray-800 pt-1">Portal Owner KDMP Karangcegak</h1>
+            <div class="flex flex-col items-center text-center space-y-2">
+              ${renderLogoKopdes('w-16 h-16')}
+              <span class="bg-red-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded">KHUSUS PENGURUS</span>
+              <h1 class="font-bold text-lg text-gray-800">Portal Owner KDMP Karangcegak</h1>
               <p class="text-xs text-gray-500">Masuk untuk mengelola gerai, kasir, stok, anggota, dan keuangan.</p>
             </div>
             <div>
@@ -1408,9 +1691,12 @@ function renderAll() {
         ${renderOwnerSwitcherBar()}
         <header class="bg-red-700 text-white shadow sticky top-0 z-30">
           <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
-            <div>
-              <h1 class="font-bold text-base md:text-lg">Dashboard Pengurus — ${p.nama_gerai || 'KDMP Karangcegak'}</h1>
-              <p class="text-xs text-red-100">Jalur Khusus Pengurus (/owner)</p>
+            <div class="flex items-center gap-3">
+              ${renderLogoKopdes('w-11 h-11')}
+              <div>
+                <h1 class="font-bold text-base md:text-lg leading-tight">Dashboard Pengurus — ${p.nama_gerai || 'KDMP Karangcegak'}</h1>
+                <p class="text-xs text-red-100">Koperasi Desa Merah Putih Karangcegak (/owner)</p>
+              </div>
             </div>
             <button onclick="logoutKDMP()" class="bg-white text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-red-50">Keluar Owner</button>
           </div>
@@ -1456,12 +1742,14 @@ function renderAll() {
     ${renderOwnerSwitcherBar()}
     <header class="bg-red-600 text-white shadow sticky top-0 z-30">
       <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="bg-white text-red-600 font-extrabold text-xs px-2 py-0.5 rounded">KDMP</span>
-            <h1 class="font-bold text-base md:text-lg">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h1>
+        <div class="flex items-center gap-3">
+          ${renderLogoKopdes('w-11 h-11')}
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="font-bold text-base md:text-lg leading-tight">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h1>
+            </div>
+            <p class="text-xs text-red-100 mt-0.5">${p.tagline || 'Dari Warga, Oleh Warga, Untuk Kesejahteraan Karangcegak'} • Buka: ${p.jam_operasional || '07.30 - 20.00 WIB'}</p>
           </div>
-          <p class="text-xs text-red-100 mt-0.5">${p.tagline || 'Dari Warga, Oleh Warga, Untuk Kesejahteraan Karangcegak'} • Buka: ${p.jam_operasional || '07.30 - 20.00 WIB'}</p>
         </div>
 
         ${
@@ -1529,7 +1817,10 @@ function renderPublicOrMemberTab(effectiveMember) {
 
     return `
       <section class="bg-white p-6 rounded-2xl shadow-sm border space-y-4">
-        <h2 class="text-xl font-bold text-gray-800">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h2>
+        <div class="flex items-center gap-3">
+          ${renderLogoKopdes('w-14 h-14')}
+          <h2 class="text-xl font-bold text-gray-800">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h2>
+        </div>
         <p class="text-sm text-gray-600 leading-relaxed">${p.deskripsi || 'Koperasi Desa Merah Putih Karangcegak hadir melayani kebutuhan pokok masyarakat desa, menyalurkan barang bersubsidi tepat sasaran, serta memasarkan produk unggulan UMKM warga Karangcegak.'}</p>
         <div class="grid sm:grid-cols-3 gap-3 text-sm bg-gray-50 p-4 rounded-xl">
           <div><span class="text-gray-500 block text-xs">Alamat Gerai:</span><strong>${p.alamat || 'Desa Karangcegak, Kec. Sumbang'}</strong></div>
@@ -1595,9 +1886,12 @@ function renderPublicOrMemberTab(effectiveMember) {
     return `
       <div class="grid md:grid-cols-2 gap-6 items-start">
         <div class="bg-gradient-to-br from-white via-red-50 to-red-100 border-2 border-amber-400 rounded-2xl p-5 shadow-md space-y-4">
-          <div class="bg-red-600 text-white -mx-5 -mt-5 p-4 rounded-t-xl border-b-4 border-amber-400">
-            <p class="font-bold text-sm tracking-wide">${(p.nama_gerai || 'KOPERASI DESA MERAH PUTIH KARANGCEGAK').toUpperCase()}</p>
-            <p class="text-[11px] text-amber-200 font-semibold">KARTU ANGGOTA & LOYALTY MEMBER</p>
+          <div class="bg-red-700 text-white -mx-5 -mt-5 p-4 rounded-t-xl border-b-4 border-amber-400 flex items-center gap-3">
+            ${renderLogoKopdes('w-11 h-11')}
+            <div>
+              <p class="font-bold text-sm tracking-wide">${(p.nama_gerai || 'KOPERASI DESA MERAH PUTIH KARANGCEGAK').toUpperCase()}</p>
+              <p class="text-[11px] text-amber-200 font-semibold">KARTU ANGGOTA & LOYALTY MEMBER</p>
+            </div>
           </div>
           <div class="flex justify-between items-center pt-2">
             <div>
@@ -1608,7 +1902,7 @@ function renderPublicOrMemberTab(effectiveMember) {
             </div>
             <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(u.nomor_anggota)}" class="w-24 h-24 rounded-lg border bg-white p-1" />
           </div>
-          <button onclick="prosesCetakKartu(${u.id}, false)" class="w-full bg-red-600 text-white py-2 rounded-xl text-xs font-bold hover:bg-red-700">Unduh Kartu Anggota (PNG)</button>
+          <button onclick="prosesCetakKartu(${u.id}, false)" class="w-full bg-red-600 text-white py-2 rounded-xl text-xs font-bold hover:bg-red-700">Unduh Kartu Anggota HD (PNG)</button>
         </div>
 
         <div class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
@@ -1807,7 +2101,7 @@ function renderPublicOrMemberTab(effectiveMember) {
     `;
   }
 
-  // DEFAULT TAB: KATALOG PRODUK + DOWNLOAD PRICELIST + PILIHAN KOTAK UKURAN (KECIL / SEDANG / BESAR)
+  // DEFAULT TAB: KATALOG PRODUK
   const kelompokOpsi = ['Semua', 'Subsidi', 'Non-Subsidi', 'UMKM'];
   const produkPublik = sortListProduk(
     state.produk.filter((item) => !item.sembunyikan_katalog && getJenisProduk(item) !== 'Kemasan'),
@@ -1823,7 +2117,6 @@ function renderPublicOrMemberTab(effectiveMember) {
     return matchKelompok && matchJenis && matchSearch;
   });
 
-  // Kelas grid responsif berdasarkan ukuran kotak yang dipilih (kecil / sedang / besar)
   const gridClass =
     state.gridSize === 'kecil'
       ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5'
@@ -1912,7 +2205,6 @@ function renderPublicOrMemberTab(effectiveMember) {
             </select>
           </div>
 
-          <!-- Pemilih Kotak Ukuran Tampilan Barang: Kecil, Sedang, Besar -->
           <div class="flex items-center gap-1.5 bg-gray-100 p-1 rounded-xl border" title="Pilih ukuran kotak tampilan produk">
             <span class="text-[11px] text-gray-500 pl-1.5 hidden sm:inline">Tampilan:</span>
             <button onclick="setGridSize('kecil')" class="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition ${
@@ -1976,7 +2268,7 @@ function renderPublicOrMemberTab(effectiveMember) {
 function renderOwnerTabContent() {
   const p = state.profil;
 
-  // 1. PESANAN ONLINE ANGGOTA (DIPISAH BELUM SELESAI VS SUDAH SELESAI)
+  // 1. PESANAN ONLINE ANGGOTA
   if (state.activeTab === 'owner_pesanan') {
     const pesananBelumSelesai = state.pesanan.filter(
       (o) => o.status !== 'selesai' && o.status !== 'dibatalkan'
@@ -2034,7 +2326,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 2. KASIR & CATAT TRANSAKSI (MEMBER & PEMBELI UMUM/GUEST + SINKRON POS AGRINAS)
+  // 2. KASIR & CATAT TRANSAKSI
   if (state.activeTab === 'owner_kasir') {
     const totalKasir = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidiDiKasir = state.kasirCart.some((k) => getKelompokProduk(k) === 'Subsidi');
@@ -2124,7 +2416,6 @@ function renderOwnerTabContent() {
             <button type="button" onclick="bukaKameraKasir()" class="text-xs text-red-600 font-bold underline">Scan Kartu & NIK</button>
           </div>
 
-          <!-- Pilihan Tipe Pembeli: Anggota KDMP vs Pembeli Umum / Tamu -->
           <div class="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl text-xs">
             <button type="button" onclick="setKasirTipePembeli('member')" class="py-1.5 rounded-lg font-bold transition ${
               !isGuestMode ? 'bg-red-600 text-white shadow-sm' : 'text-gray-600 hover:bg-white'
@@ -2171,7 +2462,6 @@ function renderOwnerTabContent() {
             <input id="kasir-nik-subsidi" maxlength="16" placeholder="16 Digit NIK KTP Pembeli" class="w-full border rounded-lg p-2 text-xs mt-0.5 bg-white" ${adaSubsidiDiKasir ? 'required' : ''} />
           </div>
 
-          <!-- Sinkronisasi POS Agrinas -->
           <div class="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200 space-y-1.5">
             <div class="flex justify-between items-center">
               <label class="text-[11px] font-bold text-blue-900">Sinkron POS Agrinas</label>
@@ -2180,7 +2470,7 @@ function renderOwnerTabContent() {
                 <input type="file" accept="image/*" capture="environment" onchange="bacaStrukAgrinas(this)" class="hidden" />
               </label>
             </div>
-            <input id="kasir-ref-agrinas" placeholder="No. Referensi POS Agrinas" class="w-full border rounded-lg p-1.5 text-xs bg-white" />
+            <input id="kasir-ref-agrinas" placeholder="No. Invoice POS Agrinas (CO-...)" class="w-full border rounded-lg p-1.5 text-xs bg-white" />
             <p id="agrinas-ocr-status" class="text-[10px] text-blue-700"></p>
           </div>
 
@@ -2201,7 +2491,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 3. STOK & PRODUK (DENGAN JENIS BARANG, KELOMPOK BARANG & DOWNLOAD PRICELIST READY STOCK)
+  // 3. STOK & PRODUK
   if (state.activeTab === 'owner_produk') {
     const produkOwnerTampil = sortListProduk(
       state.produk.filter(
@@ -2368,7 +2658,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 5. ANGGOTA & KARTU
+  // 5. ANGGOTA & KARTU (DENGAN FITUR EDIT NAMA/HP/ALAMAT/POIN & HAPUS ANGGOTA)
   if (state.activeTab === 'owner_anggota') {
     const calonMenunggu = state.calonAnggota.filter((c) => c.status === 'menunggu');
     const anggotaOwnerTampil = sortListAnggota(
@@ -2403,7 +2693,7 @@ function renderOwnerTabContent() {
         }
 
         <div class="grid md:grid-cols-3 gap-6">
-          <form onsubmit="tambahAnggotaManual(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
+          <form onsubmit="tambahAnggotaManual(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
             <h3 class="font-bold text-gray-800 text-base">Daftarkan Anggota Manual</h3>
             <input id="ang-nama" placeholder="Nama Lengkap" class="w-full border rounded-lg p-2 text-xs" required />
             <input id="ang-nik" maxlength="16" placeholder="NIK (16 Digit)" class="w-full border rounded-lg p-2 text-xs" required />
@@ -2414,7 +2704,7 @@ function renderOwnerTabContent() {
 
           <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border space-y-3">
             <div class="flex flex-wrap justify-between items-center gap-2">
-              <h3 class="font-bold text-gray-800 text-base">Daftar Anggota & Cetak Kartu (${anggotaOwnerTampil.length})</h3>
+              <h3 class="font-bold text-gray-800 text-base">Daftar Anggota, Edit & Cetak Kartu (${anggotaOwnerTampil.length})</h3>
               <button onclick="eksporAnggota()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Download List Anggota (.xls)</button>
             </div>
 
@@ -2431,27 +2721,55 @@ function renderOwnerTabContent() {
               <table class="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr class="bg-gray-100 border-b">
-                    <th class="p-2">No. Anggota</th>
-                    <th class="p-2">Nama</th>
+                    <th class="p-2">No. Anggota & Profil</th>
                     <th class="p-2">Poin</th>
-                    <th class="p-2">Cetak Kartu PNG</th>
+                    <th class="p-2">Kartu PNG</th>
+                    <th class="p-2">Kelola</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${anggotaOwnerTampil
-                    .map(
-                      (a) => `
-                      <tr class="border-b">
-                        <td class="p-2 font-mono font-bold text-red-700">${a.nomor_anggota || '-'}</td>
-                        <td class="p-2">${a.nama}</td>
-                        <td class="p-2 font-semibold">${a.poin || 0}</td>
-                        <td class="p-2 flex flex-wrap gap-1.5">
-                          <button onclick="prosesCetakKartu(${a.id}, false)" class="border border-red-600 text-red-600 px-2 py-1 rounded font-semibold">Unduh PNG</button>
-                          <button onclick="prosesCetakKartu(${a.id}, true)" class="bg-red-600 text-white px-2 py-1 rounded font-semibold">Cetak & Catat (${formatRupiah(p.tarif_cetak_kartu || 15000)})</button>
-                        </td>
-                      </tr>
-                    `
-                    )
+                    .map((a) => {
+                      const isEditing = state.editingAnggotaId === a.id;
+                      if (isEditing) {
+                        return `
+                          <tr class="border-b bg-amber-50/70 align-top">
+                            <td class="p-2 space-y-1.5">
+                              <p class="font-mono font-bold text-red-700">${a.nomor_anggota || '-'}</p>
+                              <input id="edit-ang-nama-${a.id}" value="${a.nama || ''}" placeholder="Nama Lengkap" class="w-full border rounded p-1.5 text-xs bg-white font-semibold" />
+                              <input id="edit-ang-hp-${a.id}" value="${a.no_hp || ''}" placeholder="Nomor HP" class="w-full border rounded p-1.5 text-xs bg-white" />
+                              <input id="edit-ang-alamat-${a.id}" value="${a.alamat || ''}" placeholder="Alamat Domisili" class="w-full border rounded p-1.5 text-xs bg-white" />
+                            </td>
+                            <td class="p-2">
+                              <input id="edit-ang-poin-${a.id}" type="number" value="${a.poin || 0}" class="w-16 border rounded p-1.5 text-xs bg-white font-bold text-center" />
+                            </td>
+                            <td class="p-2 text-[11px] text-gray-500">Simpan perubahan dulu sebelum unduh kartu</td>
+                            <td class="p-2 space-y-1">
+                              <button type="button" onclick="simpanEditAnggota(${a.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
+                              <button type="button" onclick="batalEditAnggota()" class="w-full bg-gray-200 text-gray-700 px-2.5 py-1 rounded font-semibold">Batal</button>
+                            </td>
+                          </tr>
+                        `;
+                      }
+                      return `
+                        <tr class="border-b align-top">
+                          <td class="p-2">
+                            <p class="font-mono font-bold text-red-700">${a.nomor_anggota || '-'}</p>
+                            <p class="font-bold text-gray-800">${a.nama}</p>
+                            <p class="text-[11px] text-gray-500">HP: ${a.no_hp || '-'} • ${a.alamat || '-'}</p>
+                          </td>
+                          <td class="p-2 font-bold text-amber-700">${a.poin || 0}</td>
+                          <td class="p-2 space-y-1">
+                            <button onclick="prosesCetakKartu(${a.id}, false)" class="w-full border border-red-600 text-red-600 px-2 py-1 rounded font-semibold hover:bg-red-50">Unduh PNG</button>
+                            <button onclick="prosesCetakKartu(${a.id}, true)" class="w-full bg-red-600 text-white px-2 py-1 rounded font-semibold hover:bg-red-700">Cetak (${formatRupiah(p.tarif_cetak_kartu || 15000)})</button>
+                          </td>
+                          <td class="p-2 space-y-1">
+                            <button type="button" onclick="mulaiEditAnggota(${a.id})" class="w-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-1 rounded font-semibold hover:bg-blue-100">Edit</button>
+                            <button type="button" onclick="hapusAnggota(${a.id}, '${(a.nama || '').replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
+                          </td>
+                        </tr>
+                      `;
+                    })
                     .join('')}
                 </tbody>
               </table>
