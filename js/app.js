@@ -1,6 +1,7 @@
 import { supabase, formatRupiah } from './config.js';
 import { downloadCardPNG } from './card-studio.js';
 import { downloadExcelKeuangan, downloadExcelAnggota } from './excel-export.js';
+import { startKasirScanner, stopKasirScanner } from './scanner.js';
 
 // Deteksi apakah dibuka lewat jalur khusus /owner
 const isOwnerPortal = () => window.location.pathname.toLowerCase().startsWith('/owner');
@@ -118,7 +119,6 @@ window.switchOwnerView = (mode, memberId = null) => {
   renderAll();
 };
 
-// Login khusus halaman /owner
 window.loginOwnerPortal = (e) => {
   e.preventDefault();
   const userInput = document.getElementById('owner-user').value.trim();
@@ -136,7 +136,6 @@ window.loginOwnerPortal = (e) => {
   }
 };
 
-// Login khusus halaman publik (Hanya Member/Anggota, menolak akun Owner)
 window.loginMemberPublic = () => {
   const idInput = document.getElementById('login-id')?.value.trim();
   const passInput = document.getElementById('login-pass')?.value.trim();
@@ -172,7 +171,7 @@ window.logoutKDMP = () => {
 };
 
 // ============================================================================
-// AKSI TAMU & ANGGOTA
+// AKSI TAMU & ANGGOTA (KERANJANG, PLASTIK, ONGKIR CHECKOUT, TUKAR POIN)
 // ============================================================================
 window.submitCalonAnggota = async (e) => {
   e.preventDefault();
@@ -202,6 +201,49 @@ window.submitCalonAnggota = async (e) => {
 
 const isActingAsMember = () =>
   state.role === 'member' || (state.role === 'owner' && state.ownerViewMode === 'preview_member');
+
+function getOpsiPlastik() {
+  const dariProduk = state.produk.filter(
+    (p) => (p.kategori === 'Kemasan' || p.nama.toLowerCase().includes('plastik')) && (p.stok_display ?? p.stok ?? 0) > 0
+  );
+  if (dariProduk.length > 0) return dariProduk;
+  return [
+    { id: 'plastik-kecil', nama: 'Kantong Plastik Sedang', harga: 500, satuan: 'Lembar', isVirtual: true },
+    { id: 'plastik-besar', nama: 'Kantong Plastik Besar', harga: 1000, satuan: 'Lembar', isVirtual: true }
+  ];
+}
+
+window.hitungUlangRingkasanCheckout = () => {
+  const p = state.profil;
+  const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
+  const metodeAmbil = document.getElementById('co-metode-ambil')?.value || 'ambil_langsung';
+  const ongkir = metodeAmbil === 'kurir_desa' ? Number(p.tarif_ongkir || 3000) : 0;
+
+  const plastikSelect = document.getElementById('co-plastik-jenis');
+  const plastikQty = Number(document.getElementById('co-plastik-qty')?.value || 0);
+  const hargaPlastik = Number(plastikSelect?.selectedOptions?.[0]?.dataset?.harga || 0);
+  const biayaPlastik = plastikSelect?.value ? hargaPlastik * plastikQty : 0;
+
+  const pakaiPoin = document.getElementById('co-pakai-poin')?.checked || false;
+  const nilaiPerPoin = Number(p.nilai_rupiah_per_poin || 100);
+  let diskonPoin = 0;
+  if (pakaiPoin && (state.currentUser?.poin || 0) > 0) {
+    const maksDiskon = subtotal + ongkir + biayaPlastik;
+    diskonPoin = Math.min(maksDiskon, (state.currentUser.poin || 0) * nilaiPerPoin);
+  }
+
+  const totalAkhir = Math.max(0, subtotal + ongkir + biayaPlastik - diskonPoin);
+
+  const elOngkir = document.getElementById('ringkasan-ongkir');
+  const elPlastik = document.getElementById('ringkasan-plastik');
+  const elDiskon = document.getElementById('ringkasan-diskon');
+  const elTotal = document.getElementById('ringkasan-total');
+
+  if (elOngkir) elOngkir.textContent = ongkir > 0 ? formatRupiah(ongkir) : 'Gratis (Rp 0)';
+  if (elPlastik) elPlastik.textContent = formatRupiah(biayaPlastik);
+  if (elDiskon) elDiskon.textContent = diskonPoin > 0 ? `-${formatRupiah(diskonPoin)}` : 'Rp 0';
+  if (elTotal) elTotal.textContent = formatRupiah(totalAkhir);
+};
 
 window.tambahKeranjang = (produkId) => {
   if (!isActingAsMember()) {
@@ -248,6 +290,10 @@ window.checkoutMember = async (e) => {
   const metodeBayar = document.getElementById('co-metode-bayar').value;
   const pakaiPoin = document.getElementById('co-pakai-poin')?.checked || false;
 
+  if (metodeAmbil === 'kurir_desa' && !jadwalAtauAlamat) {
+    return alert('Wajib mengisi alamat lengkap (RT/RW/Dusun) untuk pengantaran Kurir Desa.');
+  }
+
   const adaSubsidi = state.keranjang.some((k) => k.is_subsidi || k.kategori === 'Subsidi');
   const nikSubsidi = document.getElementById('co-nik-subsidi')?.value.trim() || state.currentUser.nik;
   if (adaSubsidi && nikSubsidi.length !== 16) {
@@ -257,17 +303,23 @@ window.checkoutMember = async (e) => {
   const subtotal = state.keranjang.reduce((sum, i) => sum + Number(i.harga) * i.qty, 0);
   const ongkir = metodeAmbil === 'kurir_desa' ? Number(state.profil.tarif_ongkir || 3000) : 0;
 
+  const plastikId = document.getElementById('co-plastik-jenis')?.value || '';
+  const plastikQty = Number(document.getElementById('co-plastik-qty')?.value || 0);
+  const opsiPlastik = getOpsiPlastik();
+  const plastikDipilih = plastikId && plastikQty > 0 ? opsiPlastik.find((pl) => String(pl.id) === String(plastikId)) : null;
+  const biayaPlastik = plastikDipilih ? Number(plastikDipilih.harga) * plastikQty : 0;
+
   let poinDipakai = 0;
   let diskonPoin = 0;
   const nilaiPerPoin = Number(state.profil.nilai_rupiah_per_poin || 100);
   if (pakaiPoin && (state.currentUser.poin || 0) > 0) {
-    const maksDiskon = subtotal + ongkir;
+    const maksDiskon = subtotal + ongkir + biayaPlastik;
     const nilaiSaldoPoin = (state.currentUser.poin || 0) * nilaiPerPoin;
     diskonPoin = Math.min(maksDiskon, nilaiSaldoPoin);
     poinDipakai = Math.ceil(diskonPoin / nilaiPerPoin);
   }
 
-  const totalBayar = Math.max(0, subtotal + ongkir - diskonPoin);
+  const totalBayar = Math.max(0, subtotal + ongkir + biayaPlastik - diskonPoin);
   const belanjaPerPoin = Number(state.profil.belanja_per_poin || 10000);
   const nominalKenaPoin = state.keranjang
     .filter((i) => i.dapat_poin !== false)
@@ -281,6 +333,16 @@ window.checkoutMember = async (e) => {
     satuan: i.satuan,
     harga: Number(i.harga)
   }));
+
+  if (plastikDipilih) {
+    daftarBarang.push({
+      id: plastikDipilih.id,
+      nama: plastikDipilih.nama,
+      qty: plastikQty,
+      satuan: plastikDipilih.satuan || 'Lembar',
+      harga: Number(plastikDipilih.harga)
+    });
+  }
 
   const { error } = await supabase.from('pesanan').insert([
     {
@@ -308,6 +370,11 @@ window.checkoutMember = async (e) => {
     await supabase.from('produk').update({ stok_display: sisaDisplay, stok: sisaDisplay }).eq('id', item.id);
   }
 
+  if (plastikDipilih && !plastikDipilih.isVirtual) {
+    const sisaPlastik = Math.max(0, (plastikDipilih.stok_display ?? plastikDipilih.stok ?? 0) - plastikQty);
+    await supabase.from('produk').update({ stok_display: sisaPlastik, stok: sisaPlastik }).eq('id', plastikDipilih.id);
+  }
+
   if (poinDipakai > 0) {
     await supabase
       .from('anggota')
@@ -316,7 +383,7 @@ window.checkoutMember = async (e) => {
   }
 
   state.keranjang = [];
-  alert(`Pesanan berhasil dikirim! Estimasi poin didapat setelah selesai: +${poinDidapat} poin.`);
+  alert(`Pesanan berhasil dikirim! Total tagihan: ${formatRupiah(totalBayar)} • Estimasi poin: +${poinDidapat} poin.`);
   state.activeTab = 'pesanan_saya';
   await initApp();
 };
@@ -358,7 +425,7 @@ window.tukarHadiahMember = async (hadiahId) => {
 };
 
 // ============================================================================
-// AKSI OWNER
+// AKSI OWNER (PESANAN, KASIR + KAMERA SCAN, PRODUK, OPNAME, ANGGOTA, PROFIL)
 // ============================================================================
 window.updateStatusPesanan = async (pesananId, statusBaru) => {
   const pesanan = state.pesanan.find((p) => p.id === pesananId);
@@ -400,6 +467,36 @@ window.tambahItemKasir = (produkId) => {
   renderAll();
 };
 
+window.bukaKameraKasir = () => {
+  startKasirScanner((hasilScan) => {
+    const member = state.anggota.find(
+      (a) => a.nomor_anggota?.toUpperCase() === hasilScan.toUpperCase()
+    );
+    if (member) {
+      const inputMember = document.getElementById('kasir-member-id');
+      if (inputMember) inputMember.value = member.nomor_anggota;
+      alert(`Anggota terdeteksi: ${member.nama} (${member.nomor_anggota}) • Poin: ${member.poin || 0}`);
+      return;
+    }
+
+    const produkCocok = state.produk.find(
+      (p) =>
+        String(p.id) === hasilScan ||
+        p.nama.toLowerCase().includes(hasilScan.toLowerCase())
+    );
+    if (produkCocok) {
+      window.tambahItemKasir(produkCocok.id);
+      return;
+    }
+
+    alert(`Kode terbaca: "${hasilScan}", tetapi belum cocok dengan data anggota maupun produk.`);
+  });
+};
+
+window.tutupKameraKasir = () => {
+  stopKasirScanner();
+};
+
 window.simpanTransaksiKasir = async (e) => {
   e.preventDefault();
   if (state.kasirCart.length === 0) return alert('Belum ada barang di daftar kasir.');
@@ -438,8 +535,10 @@ window.simpanTransaksiKasir = async (e) => {
   if (error) return alert('Gagal menyimpan transaksi kasir: ' + error.message);
 
   for (const item of state.kasirCart) {
-    const sisaDisplay = Math.max(0, (item.stok_display ?? item.stok ?? 0) - item.qty);
-    await supabase.from('produk').update({ stok_display: sisaDisplay, stok: sisaDisplay }).eq('id', item.id);
+    if (typeof item.id === 'number') {
+      const sisaDisplay = Math.max(0, (item.stok_display ?? item.stok ?? 0) - item.qty);
+      await supabase.from('produk').update({ stok_display: sisaDisplay, stok: sisaDisplay }).eq('id', item.id);
+    }
   }
 
   if (member && poinDidapat > 0) {
@@ -491,6 +590,49 @@ window.tambahProdukBaru = async (e) => {
 
   e.target.reset();
   alert('Produk berhasil ditambahkan ke katalog!');
+  await initApp();
+};
+
+window.simpanEditProduk = async (produkId) => {
+  const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
+  const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
+  const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
+  const fileInput = document.getElementById(`edit-foto-${produkId}`);
+
+  const updatePayload = {
+    harga: hargaBaru,
+    stok_gudang: gudangBaru,
+    stok_display: displayBaru,
+    stok: displayBaru
+  };
+
+  if (fileInput?.files?.[0]) {
+    const file = fileInput.files[0];
+    const fileName = `produk-${produkId}-${Date.now()}-${file.name.replace(/\s+/g, '-')}`;
+    const { error: upErr } = await supabase.storage.from('produk-images').upload(fileName, file);
+    if (upErr) {
+      return alert('Gagal mengunggah foto baru: ' + upErr.message);
+    }
+    const { data: pub } = supabase.storage.from('produk-images').getPublicUrl(fileName);
+    updatePayload.foto_url = pub.publicUrl;
+  }
+
+  const { error } = await supabase.from('produk').update(updatePayload).eq('id', produkId);
+  if (error) return alert('Gagal memperbarui produk: ' + error.message);
+
+  alert('Data, harga, dan foto produk berhasil diperbarui!');
+  await initApp();
+};
+
+window.hapusProduk = async (produkId, namaBarang) => {
+  if (!confirm(`Yakin ingin menghapus "${namaBarang}" dari katalog?\n(Riwayat transaksi lama tetap aman tersimpan)`)) {
+    return;
+  }
+
+  const { error } = await supabase.from('produk').delete().eq('id', produkId);
+  if (error) return alert('Gagal menghapus produk: ' + error.message);
+
+  alert(`Produk "${namaBarang}" berhasil dihapus.`);
   await initApp();
 };
 
@@ -754,9 +896,7 @@ function renderAll() {
   const app = document.getElementById('app-root');
   const p = state.profil;
 
-  // A. JIKA DIAKSES LEWAT LINK KHUSUS /owner
   if (isOwnerPortal()) {
-    // Jika belum login sebagai Owner, tampilkan layar login khusus Pengurus
     if (state.role !== 'owner') {
       app.innerHTML = `
         <div class="min-h-screen bg-gray-100 flex items-center justify-center p-4">
@@ -784,7 +924,6 @@ function renderAll() {
       return;
     }
 
-    // Jika Owner sedang memilih mode "Dashboard Owner"
     if (state.ownerViewMode === 'owner') {
       const pendingPesanan = state.pesanan.filter((x) => x.status === 'menunggu_konfirmasi').length;
       app.innerHTML = `
@@ -828,7 +967,6 @@ function renderAll() {
     }
   }
 
-  // B. TAMPILAN PUBLIK (TAMU & MEMBER) — JALAN DI LINK UTAMA MAUPUN SAAT OWNER PREVIEW
   const effectiveMember = isActingAsMember();
   const jumlahKeranjang = state.keranjang.reduce((s, i) => s + i.qty, 0);
   const notifPesananMember =
@@ -905,10 +1043,9 @@ function renderPublicOrMemberTab(effectiveMember) {
       <section class="bg-white p-6 rounded-2xl shadow-sm border space-y-4">
         <h2 class="text-xl font-bold text-gray-800">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h2>
         <p class="text-sm text-gray-600 leading-relaxed">${p.deskripsi || 'Koperasi Desa Merah Putih Karangcegak hadir melayani kebutuhan pokok masyarakat desa, menyalurkan barang bersubsidi tepat sasaran, serta memasarkan produk unggulan UMKM warga Karangcegak.'}</p>
-        <div class="grid sm:grid-cols-2 gap-3 text-sm bg-gray-50 p-4 rounded-xl">
+        <div class="grid sm:grid-cols-3 gap-3 text-sm bg-gray-50 p-4 rounded-xl">
           <div><span class="text-gray-500 block text-xs">Alamat Gerai:</span><strong>${p.alamat || 'Desa Karangcegak, Kec. Sumbang'}</strong></div>
           <div><span class="text-gray-500 block text-xs">Jam Operasional:</span><strong>${p.jam_operasional || '07.30 - 20.00 WIB'}</strong></div>
-          <div><span class="text-gray-500 block text-xs">Tarif Kurir Desa:</span><strong>${formatRupiah(p.tarif_ongkir || 3000)}</strong></div>
           <div><span class="text-gray-500 block text-xs">Total Anggota Terdaftar:</span><strong>${state.anggota.length} Warga Aktif</strong></div>
         </div>
       </section>
@@ -1005,6 +1142,7 @@ function renderPublicOrMemberTab(effectiveMember) {
   if (state.activeTab === 'keranjang' && effectiveMember && state.currentUser) {
     const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidi = state.keranjang.some((k) => k.is_subsidi || k.kategori === 'Subsidi');
+    const opsiPlastik = getOpsiPlastik();
 
     return `
       <div class="grid md:grid-cols-3 gap-6">
@@ -1034,10 +1172,10 @@ function renderPublicOrMemberTab(effectiveMember) {
         </div>
 
         <form onsubmit="checkoutMember(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h3 class="font-bold text-gray-800">Rincian Pengambilan</h3>
+          <h3 class="font-bold text-gray-800">Rincian Pengambilan & Kemasan</h3>
           <div>
             <label class="text-xs text-gray-500">Metode Pengambilan</label>
-            <select id="co-metode-ambil" class="w-full border rounded-lg p-2 text-sm mt-1">
+            <select id="co-metode-ambil" onchange="hitungUlangRingkasanCheckout()" class="w-full border rounded-lg p-2 text-sm mt-1">
               <option value="ambil_langsung">Ambil Langsung ke Gerai (Gratis)</option>
               <option value="schedule">Booking Jadwal Pengambilan (Gratis)</option>
               <option value="kurir_desa">Antar Kurir Desa (+${formatRupiah(p.tarif_ongkir || 3000)})</option>
@@ -1047,6 +1185,23 @@ function renderPublicOrMemberTab(effectiveMember) {
             <label class="text-xs text-gray-500">Catatan Jam Ambil / Alamat Antar</label>
             <input id="co-jadwal-alamat" placeholder="Misal: Jam 16.00 / RT 02 RW 01" class="w-full border rounded-lg p-2 text-sm mt-1" />
           </div>
+
+          <div class="bg-gray-50 p-3 rounded-xl border space-y-2">
+            <label class="text-xs font-semibold text-gray-700 block">Tambah Kantong Plastik Belanja</label>
+            <div class="grid grid-cols-3 gap-2">
+              <select id="co-plastik-jenis" onchange="hitungUlangRingkasanCheckout()" class="col-span-2 border rounded-lg p-2 text-xs bg-white">
+                <option value="" data-harga="0">Bawa Tas Sendiri (Rp 0)</option>
+                ${opsiPlastik
+                  .map(
+                    (pl) =>
+                      `<option value="${pl.id}" data-harga="${pl.harga}">${pl.nama} (${formatRupiah(pl.harga)})</option>`
+                  )
+                  .join('')}
+              </select>
+              <input id="co-plastik-qty" type="number" min="1" max="10" value="1" oninput="hitungUlangRingkasanCheckout()" class="border rounded-lg p-2 text-xs text-center bg-white" title="Jumlah lembar plastik" />
+            </div>
+          </div>
+
           ${
             adaSubsidi
               ? `<div>
@@ -1064,13 +1219,33 @@ function renderPublicOrMemberTab(effectiveMember) {
             </select>
           </div>
           <label class="flex items-center gap-2 text-xs text-gray-700 pt-1">
-            <input id="co-pakai-poin" type="checkbox" />
+            <input id="co-pakai-poin" type="checkbox" onchange="hitungUlangRingkasanCheckout()" />
             Gunakan saldo poin (${state.currentUser.poin || 0} Poin) untuk potongan harga
           </label>
-          <div class="border-t pt-3 flex justify-between font-bold text-sm">
-            <span>Subtotal Barang:</span>
-            <span class="text-red-600">${formatRupiah(subtotal)}</span>
+
+          <div class="border-t pt-3 space-y-1.5 text-xs">
+            <div class="flex justify-between text-gray-600">
+              <span>Subtotal Produk:</span>
+              <span>${formatRupiah(subtotal)}</span>
+            </div>
+            <div class="flex justify-between text-gray-600">
+              <span>Ongkos Kirim Kurir Desa:</span>
+              <span id="ringkasan-ongkir">Gratis (Rp 0)</span>
+            </div>
+            <div class="flex justify-between text-gray-600">
+              <span>Kantong Plastik:</span>
+              <span id="ringkasan-plastik">Rp 0</span>
+            </div>
+            <div class="flex justify-between text-emerald-700">
+              <span>Potongan Poin:</span>
+              <span id="ringkasan-diskon">Rp 0</span>
+            </div>
+            <div class="border-t pt-2 flex justify-between font-bold text-sm text-gray-900">
+              <span>Total Tagihan:</span>
+              <span id="ringkasan-total" class="text-red-600">${formatRupiah(subtotal)}</span>
+            </div>
           </div>
+
           <button type="submit" class="w-full bg-red-600 text-white py-2.5 rounded-xl font-bold text-sm hover:bg-red-700">Buat Pesanan Sekarang</button>
         </form>
       </div>
@@ -1205,9 +1380,37 @@ function renderOwnerTabContent() {
   if (state.activeTab === 'owner_kasir') {
     const totalKasir = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     return `
+      <div id="scanner-modal" class="hidden fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-4 space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="font-bold text-sm text-gray-800">Arahkan Kamera ke QR Kartu / Barcode</h3>
+            <button type="button" onclick="tutupKameraKasir()" class="text-xs bg-gray-200 px-2.5 py-1 rounded-lg font-bold">Tutup</button>
+          </div>
+          <div id="qr-reader-box" class="w-full rounded-xl overflow-hidden bg-black"></div>
+          <p class="text-[11px] text-gray-500 text-center">Mendukung QR Kartu Anggota KDMP & Barcode kemasan produk.</p>
+        </div>
+      </div>
+
       <div class="grid md:grid-cols-3 gap-6">
         <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h2 class="font-bold text-gray-800 text-lg">Pilih Barang Transaksi Gerai</h2>
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <h2 class="font-bold text-gray-800 text-lg">Pilih Barang Transaksi Gerai</h2>
+            <button type="button" onclick="bukaKameraKasir()" class="bg-gray-900 text-white px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-gray-800">
+              Scan QR / Barcode
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-200 p-2.5 rounded-xl text-xs">
+            <span class="font-bold text-amber-900">Tambah Plastik Kasir:</span>
+            ${getOpsiPlastik()
+              .map((pl) =>
+                pl.isVirtual
+                  ? `<button type="button" onclick="state.kasirCart.push({id:'${pl.id}',nama:'${pl.nama}',harga:${pl.harga},satuan:'Lembar',qty:1});renderAll();" class="bg-white border border-amber-300 px-2.5 py-1 rounded-lg font-semibold hover:bg-amber-100">+ ${pl.nama} (${formatRupiah(pl.harga)})</button>`
+                  : `<button type="button" onclick="tambahItemKasir(${pl.id})" class="bg-white border border-amber-300 px-2.5 py-1 rounded-lg font-semibold hover:bg-amber-100">+ ${pl.nama} (${formatRupiah(pl.harga)})</button>`
+              )
+              .join('')}
+          </div>
+
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             ${state.produk
               .map(
@@ -1224,7 +1427,10 @@ function renderOwnerTabContent() {
         </div>
 
         <form onsubmit="simpanTransaksiKasir(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h3 class="font-bold text-gray-800">Struk Kasir Gerai</h3>
+          <div class="flex justify-between items-center">
+            <h3 class="font-bold text-gray-800">Struk Kasir Gerai</h3>
+            <button type="button" onclick="bukaKameraKasir()" class="text-xs text-red-600 font-bold underline">Scan Kartu</button>
+          </div>
           <div class="divide-y text-xs max-h-48 overflow-y-auto">
             ${state.kasirCart
               .map(
@@ -1235,9 +1441,9 @@ function renderOwnerTabContent() {
                 </div>
               `
               )
-              .join('') || '<p class="text-gray-400 py-3">Klik barang di samping untuk menambahkan.</p>'}
+              .join('') || '<p class="text-gray-400 py-3">Klik barang di samping atau scan barcode untuk menambahkan.</p>'}
           </div>
-          <input id="kasir-member-id" placeholder="No. Anggota / HP (Opsional)" class="w-full border rounded-lg p-2 text-xs" />
+          <input id="kasir-member-id" placeholder="No. Anggota / HP (atau hasil Scan QR)" class="w-full border rounded-lg p-2 text-xs" />
           <input id="kasir-nik-subsidi" maxlength="16" placeholder="NIK Pembeli (Wajib jika barang subsidi)" class="w-full border rounded-lg p-2 text-xs" />
           <input id="kasir-ref-agrinas" placeholder="No. Referensi POS Agrinas (Opsional)" class="w-full border rounded-lg p-2 text-xs" />
           <select id="kasir-metode-bayar" class="w-full border rounded-lg p-2 text-xs">
@@ -1287,27 +1493,48 @@ function renderOwnerTabContent() {
         </form>
 
         <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border overflow-x-auto">
-          <h2 class="font-bold text-gray-800 text-base mb-3">Daftar Stok Gudang & Display (${state.produk.length} Item)</h2>
+          <h2 class="font-bold text-gray-800 text-base mb-3">Daftar Stok Gudang, Harga & Foto (${state.produk.length} Item)</h2>
           <table class="w-full text-xs text-left border-collapse">
             <thead>
               <tr class="bg-gray-100 border-b">
-                <th class="p-2">Nama Barang</th>
-                <th class="p-2">Kategori</th>
-                <th class="p-2">Harga</th>
+                <th class="p-2">Foto & Nama Barang</th>
+                <th class="p-2">Harga (Rp)</th>
                 <th class="p-2">Gudang</th>
                 <th class="p-2">Display</th>
+                <th class="p-2">Aksi</th>
               </tr>
             </thead>
             <tbody>
               ${state.produk
                 .map(
                   (item) => `
-                  <tr class="border-b">
-                    <td class="p-2 font-semibold">${item.nama}</td>
-                    <td class="p-2">${item.kategori || '-'}</td>
-                    <td class="p-2">${formatRupiah(item.harga)}</td>
-                    <td class="p-2 font-bold text-blue-700">${item.stok_gudang ?? 0}</td>
-                    <td class="p-2 font-bold text-emerald-700">${item.stok_display ?? item.stok ?? 0}</td>
+                  <tr class="border-b align-top">
+                    <td class="p-2 space-y-1.5 min-w-[180px]">
+                      <div class="flex items-center gap-2">
+                        <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
+                        <div>
+                          <p class="font-semibold text-gray-800">${item.nama}</p>
+                          <span class="text-[10px] text-gray-500">${item.kategori || 'Umum'} • /${item.satuan}</span>
+                        </div>
+                      </div>
+                      <label class="block text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline">
+                        Ganti Foto:
+                        <input id="edit-foto-${item.id}" type="file" accept="image/*" class="block w-full text-[10px] text-gray-500 mt-0.5" />
+                      </label>
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-harga-${item.id}" type="number" value="${item.harga}" class="border rounded p-1.5 w-24 font-bold text-red-600" />
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-gudang-${item.id}" type="number" value="${item.stok_gudang ?? 0}" class="border rounded p-1.5 w-16 text-blue-700 font-bold" />
+                    </td>
+                    <td class="p-2">
+                      <input id="edit-display-${item.id}" type="number" value="${item.stok_display ?? item.stok ?? 0}" class="border rounded p-1.5 w-16 text-emerald-700 font-bold" />
+                    </td>
+                    <td class="p-2 space-y-1.5">
+                      <button type="button" onclick="simpanEditProduk(${item.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
+                      <button type="button" onclick="hapusProduk(${item.id}, '${item.nama.replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2.5 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
+                    </td>
                   </tr>
                 `
                 )
@@ -1476,7 +1703,6 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // TAB LAPORAN KEUANGAN
   const totalMasuk = state.pesanan.filter((x) => x.status === 'selesai').reduce((s, x) => s + Number(x.total_harga || 0), 0);
   const totalKeluar = state.pengeluaran.reduce((s, x) => s + Number(x.nominal || 0), 0);
 
