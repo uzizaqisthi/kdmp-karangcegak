@@ -466,7 +466,7 @@ function sortListAnggota(list, mode) {
   return arr.sort((a, b) => (a.nomor_anggota || '').localeCompare(b.nomor_anggota || '', 'id'));
 }
 
-async function uploadFotoProdukSafe(file, prefix = 'produk') {
+async function uploadFotoProdukSafe(file, prefix = 'produk', maxSide = 420) {
   const fileName = `${prefix}-${Date.now()}-${file.name.replace(/\s+/g, '-')}`;
   const { error: upErr } = await supabase.storage.from('produk-images').upload(fileName, file);
 
@@ -481,13 +481,12 @@ async function uploadFotoProdukSafe(file, prefix = 'produk') {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const maxSide = 420;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
       };
       img.onerror = () => reject(new Error('Gagal memproses file gambar.'));
       img.src = ev.target.result;
@@ -932,6 +931,54 @@ function getOpsiPlastik() {
   ];
 }
 
+function getMetodePembayaranAktif() {
+  const p = state.profil;
+  const list = [];
+  if (p.metode_tunai_aktif !== false) list.push({ value: 'Tunai', label: 'Bayar Tunai di Gerai / COD' });
+  if (p.metode_transfer_aktif !== false) list.push({ value: 'Transfer', label: 'Transfer Bank Koperasi' });
+  if (p.metode_qris_aktif !== false) list.push({ value: 'QRIS', label: 'Scan QRIS Koperasi' });
+  return list.length > 0 ? list : [{ value: 'Tunai', label: 'Bayar Tunai di Gerai / COD' }];
+}
+
+function hitungPoinDariNominal(nominal) {
+  const p = state.profil;
+  if (p.sistem_poin_aktif === false) return 0;
+  const minimalBelanja = Math.max(1, Number(p.belanja_per_poin || 50000));
+  return Math.floor(Math.max(0, Number(nominal || 0)) / minimalBelanja);
+}
+
+window.updateInfoMetodeBayarCheckout = () => {
+  const metode = document.getElementById('co-metode-bayar')?.value || 'Tunai';
+  const box = document.getElementById('co-info-pembayaran');
+  if (!box) return;
+
+  const p = state.profil;
+  if (metode === 'Transfer') {
+    box.className = 'bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-950 space-y-1';
+    box.innerHTML = `
+      <p class="font-bold">Detail Rekening Transfer Koperasi:</p>
+      <p>Bank: <strong>${p.bank_nama || 'Belum diatur pengurus'}</strong></p>
+      <p>No. Rekening: <strong class="font-mono text-sm select-all">${p.no_rekening || '-'}</strong></p>
+      <p>Atas Nama: <strong>${p.atas_nama_rekening || p.nama_gerai || '-'}</strong></p>
+      <p class="text-[11px] text-blue-700 pt-0.5">Simpan bukti transfer dan kirimkan ke WA pengurus jika diperlukan.</p>
+    `;
+  } else if (metode === 'QRIS') {
+    box.className = 'bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-950 space-y-2 text-center';
+    if (p.qris_url) {
+      box.innerHTML = `
+        <p class="font-bold text-left">Scan QRIS Pembayaran Koperasi:</p>
+        <img src="${p.qris_url}" alt="QRIS Pembayaran KDMP" class="w-48 h-48 mx-auto rounded-xl border bg-white p-2 object-contain" />
+        <p class="text-[11px] text-amber-800">Scan kode QRIS di atas melalui aplikasi mobile banking / e-wallet Anda.</p>
+      `;
+    } else {
+      box.innerHTML = `<p class="text-amber-800">QRIS belum diunggah oleh pengurus. Silakan pilih metode pembayaran lain atau hubungi gerai.</p>`;
+    }
+  } else {
+    box.className = 'hidden';
+    box.innerHTML = '';
+  }
+};
+
 window.hitungUlangRingkasanCheckout = () => {
   const p = state.profil;
   const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
@@ -944,7 +991,7 @@ window.hitungUlangRingkasanCheckout = () => {
   const biayaPlastik = plastikSelect?.value ? hargaPlastik * plastikQty : 0;
 
   const pakaiPoin = document.getElementById('co-pakai-poin')?.checked || false;
-  const nilaiPerPoin = Number(p.nilai_rupiah_per_poin || 100);
+  const nilaiPerPoin = Number(p.nilai_rupiah_per_poin || 1000);
   let diskonPoin = 0;
   if (pakaiPoin && (state.currentUser?.poin || 0) > 0) {
     const maksDiskon = subtotal + ongkir + biayaPlastik;
@@ -952,16 +999,22 @@ window.hitungUlangRingkasanCheckout = () => {
   }
 
   const totalAkhir = Math.max(0, subtotal + ongkir + biayaPlastik - diskonPoin);
+  const nominalKenaPoin = state.keranjang
+    .filter((i) => i.dapat_poin !== false)
+    .reduce((sum, i) => sum + Number(i.harga) * i.qty, 0);
+  const estimasiPoin = hitungPoinDariNominal(nominalKenaPoin);
 
   const elOngkir = document.getElementById('ringkasan-ongkir');
   const elPlastik = document.getElementById('ringkasan-plastik');
   const elDiskon = document.getElementById('ringkasan-diskon');
   const elTotal = document.getElementById('ringkasan-total');
+  const elEstPoin = document.getElementById('ringkasan-estimasi-poin');
 
   if (elOngkir) elOngkir.textContent = ongkir > 0 ? formatRupiah(ongkir) : 'Gratis (Rp 0)';
   if (elPlastik) elPlastik.textContent = formatRupiah(biayaPlastik);
   if (elDiskon) elDiskon.textContent = diskonPoin > 0 ? `-${formatRupiah(diskonPoin)}` : 'Rp 0';
   if (elTotal) elTotal.textContent = formatRupiah(totalAkhir);
+  if (elEstPoin) elEstPoin.textContent = `+${estimasiPoin} Poin`;
 };
 
 window.tambahKeranjang = (produkId) => {
@@ -1031,7 +1084,7 @@ window.checkoutMember = async (e) => {
 
   let poinDipakai = 0;
   let diskonPoin = 0;
-  const nilaiPerPoin = Number(state.profil.nilai_rupiah_per_poin || 100);
+  const nilaiPerPoin = Number(state.profil.nilai_rupiah_per_poin || 1000);
   if (pakaiPoin && (state.currentUser.poin || 0) > 0) {
     const maksDiskon = subtotal + ongkir + biayaPlastik;
     const nilaiSaldoPoin = (state.currentUser.poin || 0) * nilaiPerPoin;
@@ -1040,11 +1093,10 @@ window.checkoutMember = async (e) => {
   }
 
   const totalBayar = Math.max(0, subtotal + ongkir + biayaPlastik - diskonPoin);
-  const belanjaPerPoin = Number(state.profil.belanja_per_poin || 10000);
   const nominalKenaPoin = state.keranjang
     .filter((i) => i.dapat_poin !== false)
     .reduce((sum, i) => sum + Number(i.harga) * i.qty, 0);
-  const poinDidapat = state.profil.sistem_poin_aktif !== false ? Math.floor(nominalKenaPoin / belanjaPerPoin) : 0;
+  const poinDidapat = hitungPoinDariNominal(nominalKenaPoin);
 
   const daftarBarang = state.keranjang.map((i) => ({
     id: i.id,
@@ -1448,11 +1500,10 @@ window.simpanTransaksiKasir = async (e) => {
   }
 
   const totalHarga = state.kasirCart.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
-  const belanjaPerPoin = Number(state.profil.belanja_per_poin || 10000);
   const nominalKenaPoin = state.kasirCart
     .filter((i) => i.dapat_poin !== false && typeof i.id === 'number')
     .reduce((s, i) => s + Number(i.harga) * i.qty, 0);
-  const poinDidapat = member ? Math.floor(nominalKenaPoin / belanjaPerPoin) : 0;
+  const poinDidapat = member ? hitungPoinDariNominal(nominalKenaPoin) : 0;
 
   const namaTercatat = member
     ? member.nama
@@ -1806,6 +1857,80 @@ window.simpanProfilKDMP = async (e) => {
   await initApp();
 };
 
+window.simpanMetodePembayaran = async (e) => {
+  e.preventDefault();
+  const tunaiAktif = document.getElementById('bayar-tunai-aktif').checked;
+  const tfAktif = document.getElementById('bayar-tf-aktif').checked;
+  const qrisAktif = document.getElementById('bayar-qris-aktif').checked;
+
+  if (!tunaiAktif && !tfAktif && !qrisAktif) {
+    return alert('Minimal harus ada 1 metode pembayaran yang diaktifkan.');
+  }
+
+  let qrisUrl = state.profil.qris_url || null;
+  const qrisFile = document.getElementById('bayar-qris-file')?.files?.[0];
+  if (qrisFile) {
+    try {
+      qrisUrl = await uploadFotoProdukSafe(qrisFile, 'qris-kdmp', 800);
+    } catch (err) {
+      return alert('Gagal memproses gambar QRIS: ' + err.message);
+    }
+  }
+
+  const payload = {
+    metode_tunai_aktif: tunaiAktif,
+    metode_transfer_aktif: tfAktif,
+    bank_nama: document.getElementById('bayar-bank-nama').value.trim(),
+    no_rekening: document.getElementById('bayar-no-rekening').value.trim(),
+    atas_nama_rekening: document.getElementById('bayar-atas-nama').value.trim(),
+    metode_qris_aktif: qrisAktif,
+    qris_url: qrisUrl
+  };
+
+  const { error } = await supabase.from('profil_koperasi').update(payload).eq('id', 1);
+  if (error) {
+    return alert(
+      'Gagal menyimpan metode pembayaran: ' +
+        error.message +
+        '\n(Pastikan kolom metode_tunai_aktif, metode_transfer_aktif, bank_nama, no_rekening, atas_nama_rekening, metode_qris_aktif, dan qris_url sudah ditambahkan di profil_koperasi)'
+    );
+  }
+
+  alert('Pengaturan metode pembayaran (Tunai, Transfer Rekening & QRIS) berhasil disimpan!');
+  await initApp();
+};
+
+window.simpanAturanPoin = async (e) => {
+  e.preventDefault();
+  const sistemPoinAktif = document.getElementById('poin-sistem-aktif').checked;
+  const belanjaPerPoin = Number(document.getElementById('poin-belanja-min').value || 0);
+  const nilaiRupiahPerPoin = Number(document.getElementById('poin-nilai-rp').value || 0);
+
+  if (belanjaPerPoin <= 0 || nilaiRupiahPerPoin <= 0) {
+    return alert('Minimal belanja per poin dan nilai rupiah per poin harus lebih dari 0.');
+  }
+
+  const payload = {
+    sistem_poin_aktif: sistemPoinAktif,
+    belanja_per_poin: belanjaPerPoin,
+    nilai_rupiah_per_poin: nilaiRupiahPerPoin
+  };
+
+  const { error } = await supabase.from('profil_koperasi').update(payload).eq('id', 1);
+  if (error) {
+    return alert(
+      'Gagal menyimpan aturan poin: ' +
+        error.message +
+        '\n(Pastikan kolom sistem_poin_aktif, belanja_per_poin, dan nilai_rupiah_per_poin sudah ditambahkan di profil_koperasi)'
+    );
+  }
+
+  alert(
+    `Aturan poin disimpan! Setiap belanja ${formatRupiah(belanjaPerPoin)} = 1 Poin, dan 1 Poin bernilai ${formatRupiah(nilaiRupiahPerPoin)}.`
+  );
+  await initApp();
+};
+
 window.tambahHadiahPoin = async (e) => {
   e.preventDefault();
   const payload = {
@@ -2106,7 +2231,7 @@ function renderAll() {
                 ['owner_produk', 'Stok & Produk'],
                 ['owner_opname', 'Stock Opname'],
                 ['owner_anggota', `Anggota & Kartu (${state.anggota.length})`],
-                ['owner_pengaturan', 'Profil, Jam & Poin'],
+                ['owner_pengaturan', 'Profil, Bayar & Poin'],
                 ['owner_keuangan', 'Laporan Keuangan']
               ]
                 .map(
@@ -2194,6 +2319,11 @@ function renderAll() {
       <p>${p.alamat || 'Desa Karangcegak, Kec. Sumbang, Kab. Banyumas'} • Jam Operasional: ${p.jam_operasional || '07.30 - 20.00 WIB'}</p>
     </footer>
   `;
+
+  if (state.activeTab === 'keranjang') {
+    window.updateInfoMetodeBayarCheckout();
+    window.hitungUlangRingkasanCheckout();
+  }
 }
 
 // ============================================================================
@@ -2281,6 +2411,10 @@ function renderPublicOrMemberTab(effectiveMember) {
 
   if (state.activeTab === 'kartu_poin' && effectiveMember && state.currentUser) {
     const u = state.currentUser;
+    const minBelanja = Number(p.belanja_per_poin || 50000);
+    const nilaiPoin = Number(p.nilai_rupiah_per_poin || 1000);
+    const saldoRupiahPoin = (u.poin || 0) * nilaiPoin;
+
     return `
       <div class="grid md:grid-cols-2 gap-6 items-start">
         <div class="bg-gradient-to-br from-white via-red-50 to-red-100 border-2 border-amber-400 rounded-2xl p-5 shadow-md space-y-4">
@@ -2296,7 +2430,12 @@ function renderPublicOrMemberTab(effectiveMember) {
               <p class="font-mono font-extrabold text-xl text-red-800">${u.nomor_anggota}</p>
               <p class="font-bold text-gray-900 text-base mt-1">${u.nama}</p>
               <p class="text-xs text-gray-600">${u.alamat || 'Desa Karangcegak'}</p>
-              <p class="text-xs text-red-700 font-semibold mt-2">Saldo Poin: ${u.poin || 0} Poin</p>
+              <p class="text-xs text-red-700 font-semibold mt-2">Saldo Poin: ${u.poin || 0} Poin (setara ${formatRupiah(saldoRupiahPoin)})</p>
+              ${
+                p.sistem_poin_aktif !== false
+                  ? `<p class="text-[11px] text-gray-500 mt-0.5">Aturan: Belanja ${formatRupiah(minBelanja)} = 1 Poin • 1 Poin = ${formatRupiah(nilaiPoin)}</p>`
+                  : ''
+              }
             </div>
             <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(u.nomor_anggota)}" class="w-24 h-24 rounded-lg border bg-white p-1" />
           </div>
@@ -2305,7 +2444,7 @@ function renderPublicOrMemberTab(effectiveMember) {
 
         <div class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
           <h3 class="font-bold text-gray-800 text-base">Tukar Poin dengan Barang Gerai</h3>
-          <p class="text-xs text-gray-500">Poin Anda saat ini: <strong class="text-red-600">${u.poin || 0} Poin</strong></p>
+          <p class="text-xs text-gray-500">Poin Anda saat ini: <strong class="text-red-600">${u.poin || 0} Poin</strong> (nilai potongan: <strong>${formatRupiah(saldoRupiahPoin)}</strong>)</p>
           <div class="space-y-2.5">
             ${state.hadiahPoin
               .filter((h) => h.aktif !== false)
@@ -2333,6 +2472,9 @@ function renderPublicOrMemberTab(effectiveMember) {
     const subtotal = state.keranjang.reduce((s, i) => s + Number(i.harga) * i.qty, 0);
     const adaSubsidi = state.keranjang.some((k) => getKelompokProduk(k) === 'Subsidi');
     const opsiPlastik = getOpsiPlastik();
+    const metodeBayarList = getMetodePembayaranAktif();
+    const nilaiPerPoin = Number(p.nilai_rupiah_per_poin || 1000);
+    const minBelanjaPoin = Number(p.belanja_per_poin || 50000);
 
     return `
       <div class="grid md:grid-cols-3 gap-6">
@@ -2411,15 +2553,16 @@ function renderPublicOrMemberTab(effectiveMember) {
           }
           <div>
             <label class="text-xs text-gray-500">Metode Pembayaran</label>
-            <select id="co-metode-bayar" class="w-full border rounded-lg p-2 text-sm mt-1">
-              <option value="Tunai">Bayar Tunai di Gerai / COD</option>
-              <option value="QRIS">Scan QRIS Koperasi</option>
-              <option value="Transfer">Transfer Bank Koperasi</option>
+            <select id="co-metode-bayar" onchange="updateInfoMetodeBayarCheckout()" class="w-full border rounded-lg p-2 text-sm mt-1 bg-white">
+              ${metodeBayarList
+                .map((m) => `<option value="${m.value}">${m.label}</option>`)
+                .join('')}
             </select>
           </div>
-          <label class="flex items-center gap-2 text-xs text-gray-700 pt-1">
-            <input id="co-pakai-poin" type="checkbox" onchange="hitungUlangRingkasanCheckout()" />
-            Gunakan saldo poin (${state.currentUser.poin || 0} Poin) untuk potongan harga
+          <div id="co-info-pembayaran" class="hidden"></div>
+          <label class="flex items-start gap-2 text-xs text-gray-700 pt-1">
+            <input id="co-pakai-poin" type="checkbox" class="mt-0.5" onchange="hitungUlangRingkasanCheckout()" />
+            <span>Gunakan saldo poin (${state.currentUser.poin || 0} Poin • 1 Poin = ${formatRupiah(nilaiPerPoin)})</span>
           </label>
 
           <div class="border-t pt-3 space-y-1.5 text-xs">
@@ -2439,6 +2582,14 @@ function renderPublicOrMemberTab(effectiveMember) {
               <span>Potongan Poin:</span>
               <span id="ringkasan-diskon">Rp 0</span>
             </div>
+            ${
+              p.sistem_poin_aktif !== false
+                ? `<div class="flex justify-between text-amber-700">
+                     <span>Estimasi Poin Didapat (tiap ${formatRupiah(minBelanjaPoin)}):</span>
+                     <span id="ringkasan-estimasi-poin" class="font-semibold">+${hitungPoinDariNominal(subtotal)} Poin</span>
+                   </div>`
+                : ''
+            }
             <div class="border-t pt-2 flex justify-between font-bold text-sm text-gray-900">
               <span>Total Tagihan:</span>
               <span id="ringkasan-total" class="text-red-600">${formatRupiah(subtotal)}</span>
@@ -3191,34 +3342,111 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 6. PENGATURAN PROFIL, JAM & POIN
+  // 6. PENGATURAN PROFIL, JAM, METODE BAYAR & ATURAN POIN
   if (state.activeTab === 'owner_pengaturan') {
+    const minBelanjaVal = Number(p.belanja_per_poin ?? 50000);
+    const nilaiRupiahVal = Number(p.nilai_rupiah_per_poin ?? 1000);
+
     return `
-      <div class="grid md:grid-cols-2 gap-6">
-        <form onsubmit="simpanProfilKDMP(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h2 class="font-bold text-gray-800 text-base">Edit Profil KDMP & Jam Operasional</h2>
-          <input id="set-nama" value="${p.nama_gerai || ''}" placeholder="Nama Koperasi" class="w-full border rounded-lg p-2 text-xs" required />
-          <input id="set-tagline" value="${p.tagline || ''}" placeholder="Tagline" class="w-full border rounded-lg p-2 text-xs" />
-          <input id="set-alamat" value="${p.alamat || ''}" placeholder="Alamat Gerai" class="w-full border rounded-lg p-2 text-xs" required />
-          <input id="set-jam" value="${p.jam_operasional || ''}" placeholder="Jam Operasional" class="w-full border rounded-lg p-2 text-xs" required />
-          <input id="set-wa" value="${p.kontak_wa || ''}" placeholder="Kontak WA Admin" class="w-full border rounded-lg p-2 text-xs" />
-          <textarea id="set-deskripsi" rows="2" placeholder="Deskripsi Profil KDMP" class="w-full border rounded-lg p-2 text-xs">${p.deskripsi || ''}</textarea>
-          <div class="grid grid-cols-3 gap-2">
-            <div><label class="text-[11px] text-gray-500">Ongkir Desa</label><input id="set-ongkir" type="number" value="${p.tarif_ongkir || 3000}" class="w-full border rounded-lg p-2 text-xs" /></div>
-            <div><label class="text-[11px] text-gray-500">Tarif Kartu</label><input id="set-tarif-kartu" type="number" value="${p.tarif_cetak_kartu || 15000}" class="w-full border rounded-lg p-2 text-xs" /></div>
-            <div><label class="text-[11px] text-gray-500">Bonus Poin</label><input id="set-bonus-kartu" type="number" value="${p.bonus_poin_cetak_kartu || 50}" class="w-full border rounded-lg p-2 text-xs" /></div>
+      <div class="space-y-6">
+        <div class="grid md:grid-cols-2 gap-6">
+          <form onsubmit="simpanProfilKDMP(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
+            <h2 class="font-bold text-gray-800 text-base">Edit Profil KDMP & Jam Operasional</h2>
+            <input id="set-nama" value="${p.nama_gerai || ''}" placeholder="Nama Koperasi" class="w-full border rounded-lg p-2 text-xs" required />
+            <input id="set-tagline" value="${p.tagline || ''}" placeholder="Tagline" class="w-full border rounded-lg p-2 text-xs" />
+            <input id="set-alamat" value="${p.alamat || ''}" placeholder="Alamat Gerai" class="w-full border rounded-lg p-2 text-xs" required />
+            <input id="set-jam" value="${p.jam_operasional || ''}" placeholder="Jam Operasional" class="w-full border rounded-lg p-2 text-xs" required />
+            <input id="set-wa" value="${p.kontak_wa || ''}" placeholder="Kontak WA Admin" class="w-full border rounded-lg p-2 text-xs" />
+            <textarea id="set-deskripsi" rows="2" placeholder="Deskripsi Profil KDMP" class="w-full border rounded-lg p-2 text-xs">${p.deskripsi || ''}</textarea>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="text-[11px] text-gray-500">Ongkir Desa</label><input id="set-ongkir" type="number" value="${p.tarif_ongkir || 3000}" class="w-full border rounded-lg p-2 text-xs" /></div>
+              <div><label class="text-[11px] text-gray-500">Tarif Kartu</label><input id="set-tarif-kartu" type="number" value="${p.tarif_cetak_kartu || 15000}" class="w-full border rounded-lg p-2 text-xs" /></div>
+              <div><label class="text-[11px] text-gray-500">Bonus Poin Kartu</label><input id="set-bonus-kartu" type="number" value="${p.bonus_poin_cetak_kartu || 50}" class="w-full border rounded-lg p-2 text-xs" /></div>
+            </div>
+            <button type="submit" class="w-full bg-red-600 text-white py-2 rounded-xl font-bold text-xs">Simpan Profil & Pengaturan</button>
+          </form>
+
+          <div class="space-y-6">
+            <form onsubmit="simpanMetodePembayaran(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
+              <h2 class="font-bold text-gray-800 text-base">Pengaturan Metode Pembayaran</h2>
+              <p class="text-[11px] text-gray-500">Atur metode bayar yang aktif, nomor rekening transfer bank, dan gambar QRIS gerai.</p>
+
+              <label class="flex items-center gap-2 text-xs font-semibold text-gray-700 pt-1">
+                <input id="bayar-tunai-aktif" type="checkbox" ${p.metode_tunai_aktif !== false ? 'checked' : ''} />
+                Aktifkan Pembayaran Tunai / COD
+              </label>
+
+              <div class="border rounded-xl p-3 bg-blue-50/50 space-y-2">
+                <label class="flex items-center gap-2 text-xs font-bold text-blue-900">
+                  <input id="bayar-tf-aktif" type="checkbox" ${p.metode_transfer_aktif !== false ? 'checked' : ''} />
+                  Aktifkan Transfer Bank
+                </label>
+                <div class="grid sm:grid-cols-2 gap-2">
+                  <input id="bayar-bank-nama" value="${p.bank_nama || ''}" placeholder="Nama Bank (cth: BRI / BPD Jateng)" class="border rounded-lg p-2 text-xs bg-white" />
+                  <input id="bayar-no-rekening" value="${p.no_rekening || ''}" placeholder="Nomor Rekening" class="border rounded-lg p-2 text-xs bg-white font-mono" />
+                </div>
+                <input id="bayar-atas-nama" value="${p.atas_nama_rekening || ''}" placeholder="Atas Nama Rekening (cth: Kopdes Merah Putih Karangcegak)" class="w-full border rounded-lg p-2 text-xs bg-white" />
+              </div>
+
+              <div class="border rounded-xl p-3 bg-amber-50/50 space-y-2">
+                <label class="flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <input id="bayar-qris-aktif" type="checkbox" ${p.metode_qris_aktif !== false ? 'checked' : ''} />
+                  Aktifkan Pembayaran QRIS
+                </label>
+                <div>
+                  <label class="text-[11px] text-gray-600 block">Upload Gambar QRIS Koperasi</label>
+                  <input id="bayar-qris-file" type="file" accept="image/*" class="w-full text-xs mt-1" />
+                </div>
+                ${
+                  p.qris_url
+                    ? `<div class="flex items-center gap-3 pt-1">
+                         <img src="${p.qris_url}" alt="QRIS Aktif" class="w-20 h-20 rounded-lg border bg-white p-1 object-contain" />
+                         <span class="text-[11px] text-emerald-700 font-semibold">QRIS aktif tersimpan. Upload file baru untuk mengganti.</span>
+                       </div>`
+                    : `<p class="text-[11px] text-gray-500">Belum ada gambar QRIS yang diunggah.</p>`
+                }
+              </div>
+
+              <button type="submit" class="w-full bg-blue-600 text-white py-2 rounded-xl font-bold text-xs hover:bg-blue-700">Simpan Metode Pembayaran</button>
+            </form>
+
+            <form onsubmit="simpanAturanPoin(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
+              <h2 class="font-bold text-gray-800 text-base">Atur Skema & Nilai Poin Belanja</h2>
+              <p class="text-[11px] text-gray-500">Atur sendiri minimal nominal belanja untuk mendapat 1 poin dan nilai tukar rupiah per poin.</p>
+
+              <label class="flex items-center gap-2 text-xs font-semibold text-gray-700">
+                <input id="poin-sistem-aktif" type="checkbox" ${p.sistem_poin_aktif !== false ? 'checked' : ''} />
+                Aktifkan perolehan poin otomatis dari transaksi
+              </label>
+
+              <div class="grid sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="text-[11px] text-gray-600 font-semibold block">Minimal Belanja = 1 Poin (Rp)</label>
+                  <input id="poin-belanja-min" type="number" min="1" value="${minBelanjaVal}" placeholder="50000" class="w-full border rounded-lg p-2 text-xs mt-1 font-bold" required />
+                </div>
+                <div>
+                  <label class="text-[11px] text-gray-600 font-semibold block">Nilai 1 Poin Saat Dipakai (Rp)</label>
+                  <input id="poin-nilai-rp" type="number" min="1" value="${nilaiRupiahVal}" placeholder="1000" class="w-full border rounded-lg p-2 text-xs mt-1 font-bold text-emerald-700" required />
+                </div>
+              </div>
+
+              <div class="bg-gray-50 border rounded-xl p-2.5 text-[11px] text-gray-600">
+                Contoh berlaku: Belanja <strong>${formatRupiah(minBelanjaVal)}</strong> dapat <strong>1 Poin</strong>, dan <strong>1 Poin</strong> bernilai potongan <strong>${formatRupiah(nilaiRupiahVal)}</strong>.
+              </div>
+
+              <button type="submit" class="w-full bg-emerald-600 text-white py-2 rounded-xl font-bold text-xs hover:bg-emerald-700">Simpan Aturan Poin</button>
+            </form>
           </div>
-          <button type="submit" class="w-full bg-red-600 text-white py-2 rounded-xl font-bold text-xs">Simpan Profil & Pengaturan</button>
-        </form>
+        </div>
 
         <div class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
           <h2 class="font-bold text-gray-800 text-base">Pengaturan Penukaran Barang dengan Poin</h2>
-          <form onsubmit="tambahHadiahPoin(event)" class="grid grid-cols-2 gap-2">
-            <input id="hadiah-nama" placeholder="Nama Barang (cth: Gula Pasir 1 Bungkus)" class="border rounded-lg p-2 text-xs col-span-2" required />
+          <form onsubmit="tambahHadiahPoin(event)" class="grid sm:grid-cols-4 gap-2">
+            <input id="hadiah-nama" placeholder="Nama Barang (cth: Gula Pasir 1 Bungkus)" class="border rounded-lg p-2 text-xs sm:col-span-2" required />
             <input id="hadiah-poin" type="number" placeholder="Syarat Poin (cth: 50)" class="border rounded-lg p-2 text-xs" required />
             <input id="hadiah-stok" type="number" placeholder="Stok Hadiah" class="border rounded-lg p-2 text-xs" required />
-            <input id="hadiah-desk" placeholder="Keterangan singkat" class="border rounded-lg p-2 text-xs col-span-2" />
-            <button type="submit" class="col-span-2 bg-amber-600 text-white py-2 rounded-xl font-bold text-xs">+ Tambah Item Tukar Poin</button>
+            <input id="hadiah-desk" placeholder="Keterangan singkat" class="border rounded-lg p-2 text-xs sm:col-span-3" />
+            <button type="submit" class="bg-amber-600 text-white py-2 rounded-xl font-bold text-xs">+ Tambah Item Tukar Poin</button>
           </form>
           <div class="divide-y text-xs pt-2">
             ${state.hadiahPoin
