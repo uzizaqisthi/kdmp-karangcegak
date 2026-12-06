@@ -1611,6 +1611,8 @@ window.tambahProdukBaru = async (e) => {
 };
 
 window.simpanEditProduk = async (produkId) => {
+  const namaBaru = document.getElementById(`edit-nama-${produkId}`)?.value.trim();
+  const satuanBaru = document.getElementById(`edit-satuan-${produkId}`)?.value.trim() || 'Pcs';
   const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
   const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
   const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
@@ -1618,7 +1620,11 @@ window.simpanEditProduk = async (produkId) => {
   const kelompokBaru = document.getElementById(`edit-kelompok-${produkId}`).value;
   const fileInput = document.getElementById(`edit-foto-${produkId}`);
 
+  if (!namaBaru) return alert('Nama barang tidak boleh kosong.');
+
   const updatePayload = {
+    nama: namaBaru,
+    satuan: satuanBaru,
     kategori: jenisBaru,
     jenis_barang: jenisBaru,
     kelompok_barang: kelompokBaru,
@@ -1651,7 +1657,7 @@ window.simpanEditProduk = async (produkId) => {
 
   if (error) return alert('Gagal memperbarui produk: ' + error.message);
 
-  alert('Jenis, kelompok, harga, stok, dan foto produk berhasil diperbarui!');
+  alert(`Perubahan pada "${namaBaru}" berhasil disimpan!`);
   await initApp();
 };
 
@@ -3045,7 +3051,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 3. STOK & PRODUK (PRICELIST EXCEL & PDF)
+  // 3. STOK & PRODUK (BISA EDIT NAMA BARANG, SATUAN, JENIS, KELOMPOK, HARGA, STOK & FOTO)
   if (state.activeTab === 'owner_produk') {
     const produkOwnerTampil = sortListProduk(
       state.produk.filter(
@@ -3095,7 +3101,7 @@ function renderOwnerTabContent() {
 
         <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border space-y-3 overflow-x-auto">
           <div class="flex flex-wrap justify-between items-center gap-2">
-            <h2 class="font-bold text-gray-800 text-base">Daftar Stok, Jenis & Kelompok (${produkOwnerTampil.length} Item)</h2>
+            <h2 class="font-bold text-gray-800 text-base">Daftar Stok, Nama, Jenis & Kelompok (${produkOwnerTampil.length} Item)</h2>
             <div class="flex flex-wrap gap-1.5">
               <button type="button" onclick="downloadPricelistReadyStock()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-emerald-700">
                 Pricelist Excel (.xls)
@@ -3117,7 +3123,7 @@ function renderOwnerTabContent() {
           <table class="w-full text-xs text-left border-collapse">
             <thead>
               <tr class="bg-gray-100 border-b">
-                <th class="p-2">Foto, Nama, Jenis & Kelompok</th>
+                <th class="p-2">Foto, Nama Barang, Jenis & Kelompok</th>
                 <th class="p-2">Harga (Rp)</th>
                 <th class="p-2">Gudang</th>
                 <th class="p-2">Display</th>
@@ -3129,13 +3135,18 @@ function renderOwnerTabContent() {
                 .map((item) => {
                   const grp = getKelompokProduk(item);
                   const jns = getJenisProduk(item);
+                  const safeNamaAttr = (item.nama || '').replace(/"/g, '&quot;');
+                  const safeSatuanAttr = (item.satuan || 'Pcs').replace(/"/g, '&quot;');
                   return `
                   <tr class="border-b align-top">
-                    <td class="p-2 space-y-1.5 min-w-[230px]">
+                    <td class="p-2 space-y-1.5 min-w-[260px]">
                       <div class="flex items-start gap-2">
                         <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
-                        <div class="space-y-1">
-                          <p class="font-semibold text-gray-800">${item.nama} <span class="text-[10px] text-gray-400 font-normal">(/${item.satuan})</span></p>
+                        <div class="space-y-1.5 flex-1">
+                          <div class="flex gap-1">
+                            <input id="edit-nama-${item.id}" value="${safeNamaAttr}" placeholder="Nama Barang" class="border rounded px-2 py-1 text-xs font-semibold text-gray-800 flex-1 bg-white" title="Edit Nama Barang" />
+                            <input id="edit-satuan-${item.id}" value="${safeSatuanAttr}" placeholder="Satuan" class="border rounded px-1.5 py-1 text-[11px] text-gray-600 w-16 bg-white text-center" title="Edit Satuan" />
+                          </div>
                           <div class="flex flex-wrap gap-1">
                             <select id="edit-jenis-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] bg-gray-50" title="Jenis Barang">
                               ${JENIS_BARANG_LIST.map((j) => `<option value="${j}" ${jns === j ? 'selected' : ''}>${j}</option>`).join('')}
@@ -3164,7 +3175,7 @@ function renderOwnerTabContent() {
                     </td>
                     <td class="p-2 space-y-1.5">
                       <button type="button" onclick="simpanEditProduk(${item.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
-                      <button type="button" onclick="hapusProduk(${item.id}, '${item.nama.replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2.5 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
+                      <button type="button" onclick="hapusProduk(${item.id}, '${(item.nama || '').replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2.5 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
                     </td>
                   </tr>
                 `;
