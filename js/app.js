@@ -37,6 +37,10 @@ let state = {
   pesanan: [],
   pengeluaran: [],
   riwayatOpname: [],
+  promoIklan: [],
+  promoSlideIndex: 0,
+  popupSlideIndex: 0,
+  showPromoPopup: true,
   keranjang: [],
   kasirCart: [],
   searchQuery: '',
@@ -55,6 +59,29 @@ let state = {
   filterBulanKeuangan: ''
 };
 
+let promoAutoTimer = null;
+
+function startPromoAutoSlide() {
+  if (promoAutoTimer) clearInterval(promoAutoTimer);
+  promoAutoTimer = setInterval(() => {
+    const aktifList = state.promoIklan.filter((x) => x.aktif !== false);
+    const popupList = aktifList.filter((x) => x.is_popup !== false);
+    let changed = false;
+
+    if (aktifList.length > 1 && state.activeTab === 'katalog') {
+      state.promoSlideIndex = (state.promoSlideIndex + 1) % aktifList.length;
+      changed = true;
+    }
+    if (state.showPromoPopup && popupList.length > 1) {
+      state.popupSlideIndex = (state.popupSlideIndex + 1) % popupList.length;
+      changed = true;
+    }
+    if (changed && (!isOwnerPortal() || state.ownerViewMode !== 'owner')) {
+      renderAll();
+    }
+  }, 4500);
+}
+
 // Helper gambar untuk Canvas & PDF (Logo & QR)
 function loadImageSafe(src) {
   return new Promise((resolve) => {
@@ -66,7 +93,6 @@ function loadImageSafe(src) {
   });
 }
 
-// Konversi gambar ke PNG DataURL agar kompatibel dengan jsPDF (termasuk ekstensi .jpe)
 async function getLogoPngDataUrl() {
   const img = await loadImageSafe('/logo-kdmp.jpg.jpe');
   if (!img) return null;
@@ -82,7 +108,6 @@ async function getLogoPngDataUrl() {
   }
 }
 
-// Helper membungkus teks panjang di Canvas
 function drawWrappedText(ctx, text, x, y, maxWidth, lineHeight) {
   const words = text.split(' ');
   let line = '';
@@ -104,7 +129,7 @@ function drawWrappedText(ctx, text, x, y, maxWidth, lineHeight) {
 }
 
 // ============================================================================
-// GENERATOR KARTU ANGGOTA PNG HD (DEPAN SAJA UNTUK MEMBER • DEPAN-BELAKANG OWNER)
+// GENERATOR KARTU ANGGOTA PNG HD
 // ============================================================================
 async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   const namaGerai = profilKoperasi?.nama_gerai || 'KOPERASI DESA MERAH PUTIH KARANGCEGAK';
@@ -131,7 +156,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
     `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${qrData}`
   );
 
-  // ---------------- SISI DEPAN KARTU ----------------
   const fx = pad;
   const fy = pad;
 
@@ -221,7 +245,6 @@ async function downloadCardPNG(member, profilKoperasi, includeBack = false) {
   ctx.font = 'bold 17px Arial, sans-serif';
   ctx.fillText('Tunjukkan QR ke Kasir Gerai', fx + 716, fy + 502);
 
-  // ---------------- SISI BELAKANG KARTU (KHUSUS CETAK PENGURUS) ----------------
   if (includeBack) {
     const cutY = fy + cardH + gap / 2;
     ctx.save();
@@ -486,7 +509,7 @@ async function uploadFotoProdukSafe(file, prefix = 'produk', maxSide = 420) {
         canvas.height = Math.round(img.height * scale);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = () => reject(new Error('Gagal memproses file gambar.'));
       img.src = ev.target.result;
@@ -711,7 +734,8 @@ export async function initApp() {
       { data: riwayatTukar },
       { data: pesanan },
       { data: pengeluaran },
-      { data: opname }
+      { data: opname },
+      { data: promoIklan }
     ] = await Promise.all([
       supabase.from('profil_koperasi').select('*').eq('id', 1).single(),
       supabase.from('produk').select('*').order('nama', { ascending: true }),
@@ -721,7 +745,8 @@ export async function initApp() {
       supabase.from('riwayat_tukar_poin').select('*').order('created_at', { ascending: false }),
       supabase.from('pesanan').select('*').order('created_at', { ascending: false }),
       supabase.from('pengeluaran_operasional').select('*').order('tanggal', { ascending: false }),
-      supabase.from('riwayat_opname').select('*').order('created_at', { ascending: false })
+      supabase.from('riwayat_opname').select('*').order('created_at', { ascending: false }),
+      supabase.from('promo_iklan').select('*').order('urutan', { ascending: true })
     ]);
 
     state.profil = profil || {};
@@ -733,12 +758,14 @@ export async function initApp() {
     state.pesanan = pesanan || [];
     state.pengeluaran = pengeluaran || [];
     state.riwayatOpname = opname || [];
+    state.promoIklan = promoIklan || [];
 
     if (state.role === 'member' && state.currentUser) {
       const freshUser = state.anggota.find((a) => a.id === state.currentUser.id);
       if (freshUser) state.currentUser = freshUser;
     }
 
+    startPromoAutoSlide();
     renderAll();
   } catch (err) {
     document.getElementById('app-root').innerHTML = `
@@ -750,10 +777,40 @@ export async function initApp() {
 }
 
 // ============================================================================
-// NAVIGASI, PENCARIAN, PENGURUTAN & UKURAN GRID
+// NAVIGASI, SLIDE IKLAN, PENCARIAN, PENGURUTAN & UKURAN GRID
 // ============================================================================
 window.setTab = (tabName) => {
   state.activeTab = tabName;
+  renderAll();
+};
+
+window.geserSlidePromo = (delta, isPopup = false) => {
+  const aktifList = state.promoIklan.filter((x) => x.aktif !== false);
+  const targetList = isPopup ? aktifList.filter((x) => x.is_popup !== false) : aktifList;
+  if (targetList.length === 0) return;
+
+  if (isPopup) {
+    state.popupSlideIndex = (state.popupSlideIndex + delta + targetList.length) % targetList.length;
+  } else {
+    state.promoSlideIndex = (state.promoSlideIndex + delta + targetList.length) % targetList.length;
+  }
+  renderAll();
+};
+
+window.pilihSlidePromo = (idx, isPopup = false) => {
+  if (isPopup) state.popupSlideIndex = idx;
+  else state.promoSlideIndex = idx;
+  renderAll();
+};
+
+window.tutupPopupPromo = () => {
+  state.showPromoPopup = false;
+  renderAll();
+};
+
+window.bukaPopupPromoLagi = () => {
+  state.showPromoPopup = true;
+  state.popupSlideIndex = 0;
   renderAll();
 };
 
@@ -823,6 +880,7 @@ window.switchOwnerView = (mode, memberId = null) => {
   } else if (mode === 'preview_guest') {
     state.currentUser = null;
     state.activeTab = 'katalog';
+    state.showPromoPopup = true;
   } else if (mode === 'preview_member') {
     const target = state.anggota.find((a) => a.id === Number(memberId)) || state.anggota[0];
     if (!target) {
@@ -833,6 +891,7 @@ window.switchOwnerView = (mode, memberId = null) => {
     state.previewMemberId = target.id;
     state.currentUser = target;
     state.activeTab = 'katalog';
+    state.showPromoPopup = true;
   }
   renderAll();
 };
@@ -872,6 +931,7 @@ window.loginMemberPublic = () => {
     state.role = 'member';
     state.currentUser = found;
     state.activeTab = 'katalog';
+    state.showPromoPopup = true;
     renderAll();
   } else {
     alert('Nomor Anggota / HP atau Password tidak cocok.');
@@ -1048,6 +1108,8 @@ window.ubahQtyKeranjang = (produkId, delta) => {
     state.keranjang.splice(idx, 1);
   } else if (nextQty <= stokTersedia) {
     item.qty = nextQty;
+  } else {
+    alert('Jumlah sudah mencapai batas stok tersedia.');
   }
   renderAll();
 };
@@ -1201,8 +1263,57 @@ window.tukarHadiahMember = async (hadiahId) => {
 };
 
 // ============================================================================
-// AKSI OWNER (PESANAN, KASIR, SINKRON POS AGRINAS, PRODUK, EDIT & HAPUS ANGGOTA)
+// AKSI OWNER (PROMO SLIDE, PESANAN, KASIR, SINKRON POS AGRINAS, PRODUK, ANGGOTA)
 // ============================================================================
+window.tambahPromoIklan = async (e) => {
+  e.preventDefault();
+  const fileInput = document.getElementById('promo-file');
+  const file = fileInput?.files?.[0];
+  if (!file) return alert('Pilih gambar banner/poster promo terlebih dahulu.');
+
+  try {
+    const gambarUrl = await uploadFotoProdukSafe(file, 'promo-kdmp', 960);
+    const payload = {
+      judul: document.getElementById('promo-judul').value.trim(),
+      gambar_url: gambarUrl,
+      is_popup: document.getElementById('promo-is-popup').checked,
+      aktif: true,
+      urutan: state.promoIklan.length + 1
+    };
+
+    const { error } = await supabase.from('promo_iklan').insert([payload]);
+    if (error) {
+      return alert(
+        'Gagal menyimpan iklan: ' +
+          error.message +
+          '\n(Pastikan tabel promo_iklan sudah dibuat di SQL Editor Supabase)'
+      );
+    }
+
+    e.target.reset();
+    alert('Gambar promo/info berhasil ditambahkan ke slide & popup!');
+    await initApp();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+window.toggleStatusPromo = async (id, field, currentVal) => {
+  const { error } = await supabase
+    .from('promo_iklan')
+    .update({ [field]: !currentVal })
+    .eq('id', id);
+  if (error) return alert('Gagal memperbarui status iklan: ' + error.message);
+  await initApp();
+};
+
+window.hapusPromoIklan = async (id) => {
+  if (!confirm('Hapus gambar promo/info ini?')) return;
+  const { error } = await supabase.from('promo_iklan').delete().eq('id', id);
+  if (error) return alert('Gagal menghapus iklan: ' + error.message);
+  await initApp();
+};
+
 window.updateStatusPesanan = async (pesananId, statusBaru) => {
   const pesanan = state.pesanan.find((p) => p.id === pesananId);
   if (!pesanan) return;
@@ -1895,11 +2006,7 @@ window.simpanMetodePembayaran = async (e) => {
 
   const { error } = await supabase.from('profil_koperasi').update(payload).eq('id', 1);
   if (error) {
-    return alert(
-      'Gagal menyimpan metode pembayaran: ' +
-        error.message +
-        '\n(Pastikan kolom metode_tunai_aktif, metode_transfer_aktif, bank_nama, no_rekening, atas_nama_rekening, metode_qris_aktif, dan qris_url sudah ditambahkan di profil_koperasi)'
-    );
+    return alert('Gagal menyimpan metode pembayaran: ' + error.message);
   }
 
   alert('Pengaturan metode pembayaran (Tunai, Transfer Rekening & QRIS) berhasil disimpan!');
@@ -1924,11 +2031,7 @@ window.simpanAturanPoin = async (e) => {
 
   const { error } = await supabase.from('profil_koperasi').update(payload).eq('id', 1);
   if (error) {
-    return alert(
-      'Gagal menyimpan aturan poin: ' +
-        error.message +
-        '\n(Pastikan kolom sistem_poin_aktif, belanja_per_poin, dan nilai_rupiah_per_poin sudah ditambahkan di profil_koperasi)'
-    );
+    return alert('Gagal menyimpan aturan poin: ' + error.message);
   }
 
   alert(
@@ -1961,7 +2064,7 @@ window.hapusHadiahPoin = async (id) => {
 };
 
 // ============================================================================
-// PENGELOLAAN LAPORAN KEUANGAN (TAMBAH, EDIT & HAPUS LANGSUNG DI DASHBOARD)
+// PENGELOLAAN LAPORAN KEUANGAN
 // ============================================================================
 window.tambahPengeluaran = async (e) => {
   e.preventDefault();
@@ -2136,6 +2239,96 @@ window.eksporKeuangan = () => {
 };
 
 // ============================================================================
+// KOMPONEN SLIDE PROMO & POPUP INFO WAJIB TAHU
+// ============================================================================
+function renderPromoPopupModal() {
+  const popupList = state.promoIklan.filter((x) => x.aktif !== false && x.is_popup !== false);
+  if (!state.showPromoPopup || popupList.length === 0) return '';
+
+  const idx = state.popupSlideIndex % popupList.length;
+  const current = popupList[idx];
+
+  return `
+    <div class="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+      <div class="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border-2 border-amber-400 animate-fade-in">
+        <div class="bg-red-700 text-white px-4 py-2.5 flex justify-between items-center">
+          <div class="flex items-center gap-2">
+            <span class="bg-amber-400 text-gray-900 text-[10px] font-extrabold px-2 py-0.5 rounded uppercase">Info & Promo</span>
+            <span class="text-xs font-bold truncate max-w-[240px]">${current.judul || 'Pengumuman KDMP Karangcegak'}</span>
+          </div>
+          <button type="button" onclick="tutupPopupPromo()" class="bg-white/20 hover:bg-white/30 text-white w-7 h-7 rounded-full font-bold text-sm flex items-center justify-center">&times;</button>
+        </div>
+
+        <div class="relative bg-gray-900 flex items-center justify-center">
+          <img src="${current.gambar_url}" alt="${current.judul || 'Promo KDMP'}" class="w-full max-h-[68vh] object-contain mx-auto" />
+          ${
+            popupList.length > 1
+              ? `<button type="button" onclick="geserSlidePromo(-1, true)" class="absolute left-2 top-1/2 -translate-y-1/2 bg-black/60 hover:bg-black/80 text-white w-8 h-8 rounded-full font-bold text-base flex items-center justify-center">&lsaquo;</button>
+                 <button type="button" onclick="geserSlidePromo(1, true)" class="absolute right-2 top-1/2 -translate-y-1/2 bg-black/60 hover:bg-black/80 text-white w-8 h-8 rounded-full font-bold text-base flex items-center justify-center">&rsaquo;</button>`
+              : ''
+          }
+        </div>
+
+        <div class="p-3 bg-gray-50 flex flex-wrap justify-between items-center gap-2 border-t">
+          <div class="flex items-center gap-1.5">
+            ${popupList
+              .map(
+                (_, i) =>
+                  `<button type="button" onclick="pilihSlidePromo(${i}, true)" class="h-2 rounded-full transition-all ${
+                    i === idx ? 'w-6 bg-red-600' : 'w-2 bg-gray-300'
+                  }"></button>`
+              )
+              .join('')}
+          </div>
+          <button type="button" onclick="tutupPopupPromo()" class="bg-red-600 text-white px-4 py-1.5 rounded-xl text-xs font-bold hover:bg-red-700">
+            Mengerti & Tutup (${idx + 1}/${popupList.length})
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderPromoBannerSlider() {
+  const aktifList = state.promoIklan.filter((x) => x.aktif !== false);
+  if (aktifList.length === 0) return '';
+
+  const idx = state.promoSlideIndex % aktifList.length;
+  const current = aktifList[idx];
+
+  return `
+    <div class="relative bg-white rounded-2xl border shadow-sm overflow-hidden">
+      <div class="relative bg-gradient-to-r from-red-900 via-red-800 to-red-900 flex items-center justify-center">
+        <img src="${current.gambar_url}" alt="${current.judul || 'Banner Promo KDMP'}" class="w-full max-h-64 sm:max-h-80 object-contain mx-auto" />
+        ${
+          aktifList.length > 1
+            ? `<button type="button" onclick="geserSlidePromo(-1, false)" class="absolute left-3 top-1/2 -translate-y-1/2 bg-black/55 hover:bg-black/80 text-white w-8 h-8 rounded-full font-bold text-lg flex items-center justify-center">&lsaquo;</button>
+               <button type="button" onclick="geserSlidePromo(1, false)" class="absolute right-3 top-1/2 -translate-y-1/2 bg-black/55 hover:bg-black/80 text-white w-8 h-8 rounded-full font-bold text-lg flex items-center justify-center">&rsaquo;</button>`
+            : ''
+        }
+      </div>
+      <div class="px-4 py-2 bg-red-50/80 border-t flex flex-wrap justify-between items-center gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded">PROMO & INFO</span>
+          <span class="font-semibold text-gray-800">${current.judul || 'Info Resmi Koperasi Desa Merah Putih Karangcegak'}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          ${aktifList
+            .map(
+              (_, i) =>
+                `<button type="button" onclick="pilihSlidePromo(${i}, false)" class="h-2 rounded-full transition-all ${
+                  i === idx ? 'w-5 bg-red-600' : 'w-2 bg-red-200'
+                }"></button>`
+            )
+            .join('')}
+          <button type="button" onclick="bukaPopupPromoLagi()" class="text-[11px] text-red-700 font-bold underline ml-1">Perbesar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
 // BAR PENGALIH TAMPILAN KHUSUS OWNER
 // ============================================================================
 function renderOwnerSwitcherBar() {
@@ -2237,7 +2430,7 @@ function renderAll() {
                 ['owner_produk', 'Stok & Produk'],
                 ['owner_opname', 'Stock Opname'],
                 ['owner_anggota', `Anggota & Kartu (${state.anggota.length})`],
-                ['owner_pengaturan', 'Profil, Bayar & Poin'],
+                ['owner_pengaturan', 'Profil, Iklan & Poin'],
                 ['owner_keuangan', 'Laporan Keuangan']
               ]
                 .map(
@@ -2268,6 +2461,7 @@ function renderAll() {
       : 0;
 
   app.innerHTML = `
+    ${renderPromoPopupModal()}
     ${renderOwnerSwitcherBar()}
     <header class="bg-red-600 text-white shadow sticky top-0 z-30">
       <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
@@ -2304,12 +2498,22 @@ function renderAll() {
       <nav class="bg-red-700 px-4 overflow-x-auto">
         <div class="max-w-5xl mx-auto flex gap-1 text-xs font-medium py-1.5 whitespace-nowrap">
           <button onclick="setTab('katalog')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'katalog' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Katalog Produk</button>
+          ${
+            effectiveMember
+              ? `<button onclick="setTab('keranjang')" class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 ${
+                  state.activeTab === 'keranjang'
+                    ? 'bg-white text-red-700 font-bold'
+                    : jumlahKeranjang > 0
+                    ? 'bg-amber-400 text-gray-900 font-bold hover:bg-amber-300'
+                    : 'text-red-100 hover:bg-red-600'
+                }">Keranjang (${jumlahKeranjang})</button>`
+              : ''
+          }
           <button onclick="setTab('profil_kdmp')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'profil_kdmp' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Profil & Anggota Kopdes (${state.anggota.length})</button>
           ${
             !effectiveMember
               ? `<button onclick="setTab('daftar_anggota')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'daftar_anggota' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Daftar Jadi Anggota</button>`
               : `<button onclick="setTab('kartu_poin')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'kartu_poin' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Kartu Virtual & Tukar Poin</button>
-                 <button onclick="setTab('keranjang')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'keranjang' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Keranjang (${jumlahKeranjang})</button>
                  <button onclick="setTab('pesanan_saya')" class="px-3 py-1.5 rounded-lg ${state.activeTab === 'pesanan_saya' ? 'bg-white text-red-700 font-bold' : 'text-red-100 hover:bg-red-600'}">Pesanan Saya ${notifPesananMember > 0 ? `(${notifPesananMember} Baru)` : ''}</button>`
           }
         </div>
@@ -2485,7 +2689,10 @@ function renderPublicOrMemberTab(effectiveMember) {
     return `
       <div class="grid md:grid-cols-3 gap-6">
         <div class="md:col-span-2 bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h2 class="font-bold text-gray-800 text-lg">Keranjang Belanja Anda</h2>
+          <div class="flex justify-between items-center">
+            <h2 class="font-bold text-gray-800 text-lg">Keranjang Belanja Anda</h2>
+            <button type="button" onclick="setTab('katalog')" class="text-xs text-red-600 font-bold hover:underline">&larr; Tambah Barang Lagi</button>
+          </div>
           ${
             state.keranjang.length === 0
               ? '<p class="text-sm text-gray-500 py-6 text-center">Keranjang masih kosong. Silakan pilih barang dari Katalog Produk.</p>'
@@ -2577,7 +2784,7 @@ function renderPublicOrMemberTab(effectiveMember) {
               <span>${formatRupiah(subtotal)}</span>
             </div>
             <div class="flex justify-between text-gray-600">
-              <span>Ongkos Kirim Kurir Desa:</span>
+              <span>Ongkos Kirir Kurir Desa:</span>
               <span id="ringkasan-ongkir">Gratis (Rp 0)</span>
             </div>
             <div class="flex justify-between text-gray-600">
@@ -2656,7 +2863,7 @@ function renderPublicOrMemberTab(effectiveMember) {
     `;
   }
 
-  // DEFAULT TAB: KATALOG PRODUK + PRICELIST EXCEL & PDF
+  // DEFAULT TAB: KATALOG PRODUK + SLIDE BANNER PROMO + KONTROL - 1 + DI SETIAP FOTO PRODUK
   const kelompokOpsi = ['Semua', 'Subsidi', 'Non-Subsidi', 'UMKM'];
   const produkPublik = sortListProduk(
     state.produk.filter((item) => !item.sembunyikan_katalog && getJenisProduk(item) !== 'Kemasan'),
@@ -2685,6 +2892,8 @@ function renderPublicOrMemberTab(effectiveMember) {
     const jenis = getJenisProduk(item);
     const isSmall = state.gridSize === 'kecil';
     const isLarge = state.gridSize === 'besar';
+    const itemDiKeranjang = effectiveMember ? state.keranjang.find((k) => k.id === item.id) : null;
+    const qtyDiKeranjang = itemDiKeranjang ? itemDiKeranjang.qty : 0;
 
     const badgeClass =
       kelompok === 'Subsidi'
@@ -2694,8 +2903,15 @@ function renderPublicOrMemberTab(effectiveMember) {
         : 'bg-blue-50 text-blue-700 border border-blue-200';
 
     return `
-      <div class="bg-white border rounded-2xl overflow-hidden shadow-sm flex flex-col">
-        <img src="${item.foto_url || 'https://placehold.co/400x400?text=KDMP'}" class="w-full ${isLarge ? 'h-56' : 'aspect-square'} object-cover bg-gray-100" />
+      <div class="bg-white border ${qtyDiKeranjang > 0 ? 'border-red-500 ring-1 ring-red-200' : ''} rounded-2xl overflow-hidden shadow-sm flex flex-col">
+        <div class="relative">
+          <img src="${item.foto_url || 'https://placehold.co/400x400?text=KDMP'}" class="w-full ${isLarge ? 'h-56' : 'aspect-square'} object-cover bg-gray-100" />
+          ${
+            qtyDiKeranjang > 0
+              ? `<span class="absolute top-2 right-2 bg-red-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow">Di Keranjang: ${qtyDiKeranjang}</span>`
+              : ''
+          }
+        </div>
         <div class="${isSmall ? 'p-2 space-y-1' : isLarge ? 'p-4 space-y-2.5' : 'p-3 space-y-2'} flex-1 flex flex-col justify-between">
           <div>
             <div class="flex flex-wrap gap-1">
@@ -2711,9 +2927,22 @@ function renderPublicOrMemberTab(effectiveMember) {
             <p class="${isSmall ? 'text-[10px]' : 'text-[11px]'} text-gray-500 mt-0.5">Stok Ready: ${stok}</p>
             ${
               effectiveMember
-                ? `<button onclick="tambahKeranjang(${item.id})" ${stok <= 0 ? 'disabled' : ''} class="mt-2 w-full ${isSmall ? 'py-1 text-[11px]' : 'py-1.5 text-xs'} rounded-lg font-bold ${
-                    stok > 0 ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                  }">${stok > 0 ? '+ Keranjang' : 'Stok Habis'}</button>`
+                ? qtyDiKeranjang > 0
+                  ? `<div class="mt-2 bg-red-50 border border-red-200 rounded-xl p-1 flex items-center justify-between gap-1">
+                       <button type="button" onclick="ubahQtyKeranjang(${item.id}, -1)" class="${isSmall ? 'w-6 h-6 text-xs' : 'w-7 h-7 text-sm'} rounded-lg bg-white border border-red-300 text-red-700 font-extrabold hover:bg-red-100 flex items-center justify-center">-</button>
+                       <div class="text-center leading-tight">
+                         <span class="font-extrabold text-gray-900 ${isSmall ? 'text-xs' : 'text-sm'}">${qtyDiKeranjang}</span>
+                         ${!isSmall ? `<span class="block text-[9px] text-red-700 font-semibold">${formatRupiah(qtyDiKeranjang * Number(item.harga))}</span>` : ''}
+                       </div>
+                       <button type="button" onclick="ubahQtyKeranjang(${item.id}, 1)" ${qtyDiKeranjang >= stok ? 'disabled' : ''} class="${isSmall ? 'w-6 h-6 text-xs' : 'w-7 h-7 text-sm'} rounded-lg font-extrabold flex items-center justify-center ${
+                         qtyDiKeranjang >= stok
+                           ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                           : 'bg-red-600 text-white hover:bg-red-700'
+                       }">+</button>
+                     </div>`
+                  : `<button type="button" onclick="tambahKeranjang(${item.id})" ${stok <= 0 ? 'disabled' : ''} class="mt-2 w-full ${isSmall ? 'py-1 text-[11px]' : 'py-1.5 text-xs'} rounded-lg font-bold ${
+                      stok > 0 ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                    }">${stok > 0 ? '+ Keranjang' : 'Stok Habis'}</button>`
                 : ''
             }
           </div>
@@ -2724,6 +2953,8 @@ function renderPublicOrMemberTab(effectiveMember) {
 
   return `
     <section class="space-y-4">
+      ${renderPromoBannerSlider()}
+
       <div class="bg-white p-3.5 rounded-2xl border shadow-sm space-y-3">
         <div class="flex flex-wrap justify-between items-center gap-2">
           <div class="flex flex-wrap gap-1.5">
@@ -3051,7 +3282,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 3. STOK & PRODUK (BISA EDIT NAMA BARANG, SATUAN, JENIS, KELOMPOK, HARGA, STOK & FOTO)
+  // 3. STOK & PRODUK
   if (state.activeTab === 'owner_produk') {
     const produkOwnerTampil = sortListProduk(
       state.produk.filter(
@@ -3228,7 +3459,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 5. ANGGOTA & KARTU (CETAK DEPAN-BELAKANG KHUSUS PENGURUS + EDIT & HAPUS)
+  // 5. ANGGOTA & KARTU
   if (state.activeTab === 'owner_anggota') {
     const calonMenunggu = state.calonAnggota.filter((c) => c.status === 'menunggu');
     const anggotaOwnerTampil = sortListAnggota(
@@ -3353,13 +3584,65 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 6. PENGATURAN PROFIL, JAM, METODE BAYAR & ATURAN POIN
+  // 6. PENGATURAN PROFIL, BANNER IKLAN POPUP, METODE BAYAR & ATURAN POIN
   if (state.activeTab === 'owner_pengaturan') {
     const minBelanjaVal = Number(p.belanja_per_poin ?? 50000);
     const nilaiRupiahVal = Number(p.nilai_rupiah_per_poin ?? 1000);
 
     return `
       <div class="space-y-6">
+        <div class="bg-white p-5 rounded-2xl shadow-sm border space-y-4">
+          <div>
+            <h2 class="font-bold text-gray-800 text-base">Kelola Iklan Slide & Popup Info Wajib Tahu</h2>
+            <p class="text-xs text-gray-500">Unggah poster promo, jadwal buka/tutup, atau info penting koperasi. Gambar akan tampil berurutan sebagai slide dan popup otomatis saat halaman dibuka.</p>
+          </div>
+
+          <form onsubmit="tambahPromoIklan(event)" class="grid sm:grid-cols-4 gap-2.5 items-end bg-red-50/60 p-3.5 rounded-xl border border-red-200">
+            <div class="sm:col-span-2">
+              <label class="text-[11px] font-semibold text-gray-700">Judul / Keterangan Singkat Promo</label>
+              <input id="promo-judul" placeholder="Misal: Promo Paket Sembako Murah / Info Penyaluran LPG" class="w-full border rounded-lg p-2 text-xs bg-white mt-0.5" />
+            </div>
+            <div>
+              <label class="text-[11px] font-semibold text-gray-700">Pilih File Gambar Poster</label>
+              <input id="promo-file" type="file" accept="image/*" class="w-full text-xs mt-1" required />
+            </div>
+            <div class="space-y-1.5">
+              <label class="flex items-center gap-1.5 text-xs font-semibold text-gray-700">
+                <input id="promo-is-popup" type="checkbox" checked /> Munculkan sebagai Popup
+              </label>
+              <button type="submit" class="w-full bg-red-600 text-white py-2 rounded-xl font-bold text-xs hover:bg-red-700">+ Tambah Slide Iklan</button>
+            </div>
+          </form>
+
+          <div class="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+            ${
+              state.promoIklan.length === 0
+                ? '<p class="col-span-full text-xs text-gray-400 text-center py-4">Belum ada gambar promo atau pengumuman yang diunggah.</p>'
+                : state.promoIklan
+                    .map(
+                      (pr) => `
+                      <div class="border rounded-xl overflow-hidden bg-gray-50 flex flex-col justify-between">
+                        <img src="${pr.gambar_url}" class="w-full h-36 object-cover bg-white border-b" />
+                        <div class="p-2.5 space-y-2 text-xs">
+                          <p class="font-bold text-gray-800 truncate">${pr.judul || 'Tanpa Judul'}</p>
+                          <div class="flex flex-wrap gap-1">
+                            <button type="button" onclick="toggleStatusPromo(${pr.id}, 'aktif', ${pr.aktif !== false})" class="px-2 py-0.5 rounded text-[10px] font-bold ${
+                              pr.aktif !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
+                            }">${pr.aktif !== false ? 'Slide Aktif' : 'Nonaktif'}</button>
+                            <button type="button" onclick="toggleStatusPromo(${pr.id}, 'is_popup', ${pr.is_popup !== false})" class="px-2 py-0.5 rounded text-[10px] font-bold ${
+                              pr.is_popup !== false ? 'bg-amber-100 text-amber-800' : 'bg-gray-200 text-gray-600'
+                            }">${pr.is_popup !== false ? 'Popup Aktif' : 'Banner Saja'}</button>
+                            <button type="button" onclick="hapusPromoIklan(${pr.id})" class="ml-auto text-red-600 font-bold text-[10px] hover:underline">Hapus</button>
+                          </div>
+                        </div>
+                      </div>
+                    `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+
         <div class="grid md:grid-cols-2 gap-6">
           <form onsubmit="simpanProfilKDMP(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
             <h2 class="font-bold text-gray-800 text-base">Edit Profil KDMP & Jam Operasional</h2>
@@ -3478,7 +3761,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 7. LAPORAN KEUANGAN (BISA EDIT & HAPUS LANGSUNG DI DASHBOARD)
+  // 7. LAPORAN KEUANGAN
   const bulanFilter = state.filterBulanKeuangan;
   const pemasukanList = state.pesanan.filter(
     (x) => x.status === 'selesai' && (!bulanFilter || (x.created_at || '').startsWith(bulanFilter))
