@@ -1721,79 +1721,70 @@ window.tambahProdukBaru = async (e) => {
   await initApp();
 };
 
-<table class="w-full text-xs text-left border-collapse">
-            <thead>
-              <tr class="bg-gray-100 border-b">
-                <th class="p-2">Foto, Nama Barang, Jenis & Kelompok</th>
-                <th class="p-2">Katalog Publik</th>
-                <th class="p-2">Harga (Rp)</th>
-                <th class="p-2">Gudang</th>
-                <th class="p-2">Display</th>
-                <th class="p-2">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${produkOwnerTampil
-                .map((item) => {
-                  const grp = getKelompokProduk(item);
-                  const jns = getJenisProduk(item);
-                  const isTampilKatalog = !item.sembunyikan_katalog && jns !== 'Kemasan';
-                  const safeNamaAttr = (item.nama || '').replace(/"/g, '&quot;');
-                  const safeSatuanAttr = (item.satuan || 'Pcs').replace(/"/g, '&quot;');
-                  return `
-                  <tr class="border-b align-top ${!isTampilKatalog ? 'bg-gray-50/80' : ''}">
-                    <td class="p-2 space-y-1.5 min-w-[240px]">
-                      <div class="flex items-start gap-2">
-                        <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
-                        <div class="space-y-1.5 flex-1">
-                          <div class="flex gap-1">
-                            <input id="edit-nama-${item.id}" value="${safeNamaAttr}" placeholder="Nama Barang" class="border rounded px-2 py-1 text-xs font-semibold text-gray-800 flex-1 bg-white" title="Edit Nama Barang" />
-                            <input id="edit-satuan-${item.id}" value="${safeSatuanAttr}" placeholder="Satuan" class="border rounded px-1.5 py-1 text-[11px] text-gray-600 w-16 bg-white text-center" title="Edit Satuan" />
-                          </div>
-                          <div class="flex flex-wrap gap-1">
-                            <select id="edit-jenis-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] bg-gray-50" title="Jenis Barang">
-                              ${JENIS_BARANG_LIST.map((j) => `<option value="${j}" ${jns === j ? 'selected' : ''}>${j}</option>`).join('')}
-                            </select>
-                            <select id="edit-kelompok-${item.id}" class="border rounded px-1.5 py-0.5 text-[10px] font-bold bg-gray-50" title="Kelompok Barang">
-                              <option value="Non-Subsidi" ${grp === 'Non-Subsidi' ? 'selected' : ''}>Non-Subsidi</option>
-                              <option value="Subsidi" ${grp === 'Subsidi' ? 'selected' : ''}>Subsidi</option>
-                              <option value="UMKM" ${grp === 'UMKM' ? 'selected' : ''}>UMKM</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                      <label class="block text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline">
-                        Ganti Foto:
-                        <input id="edit-foto-${item.id}" type="file" accept="image/*" class="block w-full text-[10px] text-gray-500 mt-0.5" />
-                      </label>
-                    </td>
-                    <td class="p-2 min-w-[115px]">
-                      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-white border rounded-lg px-2 py-1.5 shadow-2xs">
-                        <input id="edit-tampil-${item.id}" type="checkbox" ${isTampilKatalog ? 'checked' : ''} onchange="toggleTampilKatalog(${item.id}, this.checked)" class="w-4 h-4 accent-emerald-600 rounded cursor-pointer" />
-                        <span class="text-[11px] font-bold ${isTampilKatalog ? 'text-emerald-700' : 'text-gray-400'}">
-                          ${isTampilKatalog ? 'Tampil' : 'Sembunyi'}
-                        </span>
-                      </label>
-                    </td>
-                    <td class="p-2">
-                      <input id="edit-harga-${item.id}" type="number" value="${item.harga}" class="border rounded p-1.5 w-24 font-bold text-red-600" />
-                    </td>
-                    <td class="p-2">
-                      <input id="edit-gudang-${item.id}" type="number" value="${item.stok_gudang ?? 0}" class="border rounded p-1.5 w-16 text-blue-700 font-bold" />
-                    </td>
-                    <td class="p-2">
-                      <input id="edit-display-${item.id}" type="number" value="${item.stok_display ?? item.stok ?? 0}" class="border rounded p-1.5 w-16 text-emerald-700 font-bold" />
-                    </td>
-                    <td class="p-2 space-y-1.5">
-                      <button type="button" onclick="simpanEditProduk(${item.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
-                      <button type="button" onclick="hapusProduk(${item.id}, '${(item.nama || '').replace(/'/g, "\\'")}')" class="w-full bg-red-50 text-red-600 border border-red-200 px-2.5 py-1 rounded font-semibold hover:bg-red-100">Hapus</button>
-                    </td>
-                  </tr>
-                `;
-                })
-                .join('')}
-            </tbody>
-          </table>
+window.toggleTampilKatalog = async (produkId, isTampil) => {
+  const { error } = await supabase
+    .from('produk')
+    .update({ sembunyikan_katalog: !isTampil })
+    .eq('id', produkId);
+
+  if (error) {
+    alert('Gagal mengubah status tampilan katalog: ' + error.message);
+  }
+  await initApp();
+};
+
+window.simpanEditProduk = async (produkId) => {
+  const namaBaru = document.getElementById(`edit-nama-${produkId}`)?.value.trim();
+  const satuanBaru = document.getElementById(`edit-satuan-${produkId}`)?.value.trim() || 'Pcs';
+  const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
+  const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
+  const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
+  const jenisBaru = document.getElementById(`edit-jenis-${produkId}`).value;
+  const kelompokBaru = document.getElementById(`edit-kelompok-${produkId}`).value;
+  const tampilKatalog = document.getElementById(`edit-tampil-${produkId}`)?.checked ?? true;
+  const fileInput = document.getElementById(`edit-foto-${produkId}`);
+
+  if (!namaBaru) return alert('Nama barang tidak boleh kosong.');
+
+  const updatePayload = {
+    nama: namaBaru,
+    satuan: satuanBaru,
+    kategori: jenisBaru,
+    jenis_barang: jenisBaru,
+    kelompok_barang: kelompokBaru,
+    is_subsidi: kelompokBaru === 'Subsidi',
+    is_umkm: kelompokBaru === 'UMKM',
+    sembunyikan_katalog: !tampilKatalog,
+    harga: hargaBaru,
+    stok_gudang: gudangBaru,
+    stok_display: displayBaru,
+    stok: displayBaru
+  };
+
+  if (fileInput?.files?.[0]) {
+    try {
+      updatePayload.foto_url = await uploadFotoProdukSafe(fileInput.files[0], `produk-${produkId}`);
+    } catch (err) {
+      return alert('Gagal memproses foto baru: ' + err.message);
+    }
+  }
+
+  let { error } = await supabase.from('produk').update(updatePayload).eq('id', produkId);
+  if (error && (error.message.includes('jenis_barang') || error.message.includes('kelompok_barang'))) {
+    const fallbackPayload = { ...updatePayload };
+    delete fallbackPayload.jenis_barang;
+    delete fallbackPayload.kelompok_barang;
+    fallbackPayload.kategori =
+      kelompokBaru === 'Subsidi' ? 'Subsidi' : kelompokBaru === 'UMKM' ? 'UMKM' : jenisBaru;
+    const retry = await supabase.from('produk').update(fallbackPayload).eq('id', produkId);
+    error = retry.error;
+  }
+
+  if (error) return alert('Gagal memperbarui produk: ' + error.message);
+
+  alert(`Perubahan pada "${namaBaru}" berhasil disimpan!`);
+  await initApp();
+};
 
 window.hapusProduk = async (produkId, namaBarang) => {
   if (!confirm(`Yakin ingin menghapus "${namaBarang}" dari katalog?\n(Riwayat transaksi lama tetap aman tersimpan)`)) {
@@ -3305,7 +3296,7 @@ function renderOwnerTabContent() {
     `;
   }
 
-  // 3. STOK & PRODUK
+  // 3. STOK & PRODUK (DENGAN CEKLIS TAMPIL DI KATALOG PUBLIK)
   if (state.activeTab === 'owner_produk') {
     const produkOwnerTampil = sortListProduk(
       state.produk.filter(
@@ -3316,7 +3307,7 @@ function renderOwnerTabContent() {
 
     return `
       <div class="grid md:grid-cols-3 gap-6">
-        <form onsubmit="tambahProdukBaru(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
+        <form onsubmit="tambahProdukBaru(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3 h-fit">
           <h2 class="font-bold text-gray-800 text-base">Tambah Produk Baru</h2>
           <input id="prod-nama" placeholder="Nama Barang" class="w-full border rounded-lg p-2 text-xs" required />
           <div class="grid grid-cols-2 gap-2">
@@ -3378,6 +3369,7 @@ function renderOwnerTabContent() {
             <thead>
               <tr class="bg-gray-100 border-b">
                 <th class="p-2">Foto, Nama Barang, Jenis & Kelompok</th>
+                <th class="p-2">Katalog Publik</th>
                 <th class="p-2">Harga (Rp)</th>
                 <th class="p-2">Gudang</th>
                 <th class="p-2">Display</th>
@@ -3389,11 +3381,12 @@ function renderOwnerTabContent() {
                 .map((item) => {
                   const grp = getKelompokProduk(item);
                   const jns = getJenisProduk(item);
+                  const isTampilKatalog = !item.sembunyikan_katalog && jns !== 'Kemasan';
                   const safeNamaAttr = (item.nama || '').replace(/"/g, '&quot;');
                   const safeSatuanAttr = (item.satuan || 'Pcs').replace(/"/g, '&quot;');
                   return `
-                  <tr class="border-b align-top">
-                    <td class="p-2 space-y-1.5 min-w-[260px]">
+                  <tr class="border-b align-top ${!isTampilKatalog ? 'bg-gray-50/80' : ''}">
+                    <td class="p-2 space-y-1.5 min-w-[240px]">
                       <div class="flex items-start gap-2">
                         <img src="${item.foto_url || 'https://placehold.co/80x80?text=KDMP'}" class="w-10 h-10 rounded object-cover border bg-gray-50 shrink-0" />
                         <div class="space-y-1.5 flex-1">
@@ -3416,6 +3409,14 @@ function renderOwnerTabContent() {
                       <label class="block text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline">
                         Ganti Foto:
                         <input id="edit-foto-${item.id}" type="file" accept="image/*" class="block w-full text-[10px] text-gray-500 mt-0.5" />
+                      </label>
+                    </td>
+                    <td class="p-2 min-w-[115px]">
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-white border rounded-lg px-2 py-1.5 shadow-2xs">
+                        <input id="edit-tampil-${item.id}" type="checkbox" ${isTampilKatalog ? 'checked' : ''} onchange="toggleTampilKatalog(${item.id}, this.checked)" class="w-4 h-4 accent-emerald-600 rounded cursor-pointer" />
+                        <span class="text-[11px] font-bold ${isTampilKatalog ? 'text-emerald-700' : 'text-gray-400'}">
+                          ${isTampilKatalog ? 'Tampil' : 'Sembunyi'}
+                        </span>
                       </label>
                     </td>
                     <td class="p-2">
