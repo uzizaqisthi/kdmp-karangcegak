@@ -1417,6 +1417,93 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
 };
 
 window.bacaStrukAgrinas = async (inputEl) => {
+  window.scanFotoKtpKasir = async (inputEl) => {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+
+  const statusEl = document.getElementById('ktp-ocr-status');
+  if (statusEl) {
+    statusEl.className = 'text-[10px] text-amber-800 font-semibold mt-1';
+    statusEl.textContent = 'Memproses foto KTP & membaca 16 digit NIK...';
+  }
+
+  try {
+    const compressedDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxSide = 1280;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.filter = 'contrast(1.25) grayscale(1)';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.9));
+        };
+        img.onerror = () => reject(new Error('Gagal memproses foto KTP.'));
+        img.src = ev.target.result;
+      };
+      reader.onerror = () => reject(new Error('Gagal membaca file foto KTP.'));
+      reader.readAsDataURL(file);
+    });
+
+    if (!window.Tesseract) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        sc.onload = resolve;
+        sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
+    }
+
+    const {
+      data: { text }
+    } = await window.Tesseract.recognize(compressedDataUrl, 'ind+eng');
+
+    // Normalisasi karakter yang sering tertukar saat OCR angka KTP
+    const normalized = text
+      .replace(/[OoQD]/g, '0')
+      .replace(/[Il|!]/g, '1')
+      .replace(/[Zz]/g, '2')
+      .replace(/[Ss]/g, '5')
+      .replace(/[Bb]/g, '8');
+
+    const nikMatch = normalized.match(/\b\d{16}\b/) || normalized.replace(/\s+/g, '').match(/\d{16}/);
+
+    // Coba ekstrak baris Nama pada KTP jika kolom nama tamu masih kosong
+    const namaMatch = text.match(/Nama\s*[:\-]?\s*([A-Z\s'.]{3,35})/i);
+    const namaGuestEl = document.getElementById('kasir-guest-nama');
+    if (namaMatch && namaGuestEl && !namaGuestEl.value.trim()) {
+      const bersihNama = namaMatch[1].split('\n')[0].trim();
+      if (bersihNama.length >= 3) namaGuestEl.value = bersihNama;
+    }
+
+    const nikInput = document.getElementById('kasir-nik-subsidi');
+    if (nikMatch && nikInput) {
+      nikInput.value = nikMatch[0];
+      if (statusEl) {
+        statusEl.className = 'text-[10px] text-emerald-700 font-bold mt-1';
+        statusEl.textContent = `NIK KTP terbaca: ${nikMatch[0]}`;
+      }
+    } else {
+      if (statusEl) {
+        statusEl.className = 'text-[10px] text-red-700 font-semibold mt-1';
+        statusEl.textContent = '16 digit NIK kurang jelas terbaca. Foto ulang KTP lebih dekat/terang atau ketik manual.';
+      }
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.className = 'text-[10px] text-red-700 font-semibold mt-1';
+      statusEl.textContent = 'Gagal membaca KTP: ' + err.message;
+    }
+  } finally {
+    inputEl.value = '';
+  }
+};
   const file = inputEl?.files?.[0];
   if (!file) return;
 
@@ -2588,9 +2675,17 @@ function renderPublicOrMemberTab(effectiveMember) {
           <h2 class="text-xl font-bold text-gray-800">${p.nama_gerai || 'Koperasi Desa Merah Putih Karangcegak'}</h2>
         </div>
         <p class="text-sm text-gray-600 leading-relaxed">${p.deskripsi || 'Koperasi Desa Merah Putih Karangcegak hadir melayani kebutuhan pokok masyarakat desa, menyalurkan barang bersubsidi tepat sasaran, serta memasarkan produk unggulan UMKM warga Karangcegak.'}</p>
-        <div class="grid sm:grid-cols-3 gap-3 text-sm bg-gray-50 p-4 rounded-xl">
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm bg-gray-50 p-4 rounded-xl">
           <div><span class="text-gray-500 block text-xs">Alamat Gerai:</span><strong>${p.alamat || 'Desa Karangcegak, Kec. Sumbang'}</strong></div>
           <div><span class="text-gray-500 block text-xs">Jam Operasional:</span><strong>${p.jam_operasional || '07.30 - 20.00 WIB'}</strong></div>
+          <div>
+            <span class="text-gray-500 block text-xs">Kontak WA Admin / Gerai:</span>
+            ${
+              p.kontak_wa
+                ? `<a href="https://wa.me/${p.kontak_wa.replace(/[^0-9]/g, '').replace(/^0/, '62')}" target="_blank" class="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 mt-0.5">${p.kontak_wa} (Chat WA)</a>`
+                : '<strong>Belum dicantumkan</strong>'
+            }
+          </div>
           <div><span class="text-gray-500 block text-xs">Total Anggota Terdaftar:</span><strong>${state.anggota.length} Warga Aktif</strong></div>
         </div>
       </section>
@@ -3274,11 +3369,18 @@ function renderOwnerTabContent() {
                  </div>`
           }
 
-          <div class="${adaSubsidiDiKasir ? 'bg-red-50 p-2 rounded-xl border border-red-200' : ''}">
-            <label class="text-[11px] ${adaSubsidiDiKasir ? 'text-red-700 font-bold' : 'text-gray-500'}">
-              NIK Pembeli ${adaSubsidiDiKasir ? '(WAJIB - Ada Barang Subsidi)' : isGuestMode ? '(Wajib jika Tamu beli barang subsidi)' : '(Otomatis terisi saat scan kartu)'}
-            </label>
-            <input id="kasir-nik-subsidi" maxlength="16" placeholder="16 Digit NIK KTP Pembeli" class="w-full border rounded-lg p-2 text-xs mt-0.5 bg-white" ${adaSubsidiDiKasir ? 'required' : ''} />
+          <div class="${adaSubsidiDiKasir ? 'bg-red-50 p-2.5 rounded-xl border border-red-200' : 'bg-gray-50 p-2.5 rounded-xl border'}">
+            <div class="flex justify-between items-center gap-2 mb-1">
+              <label class="text-[11px] ${adaSubsidiDiKasir ? 'text-red-700 font-bold' : 'text-gray-700 font-semibold'}">
+                NIK Pembeli ${adaSubsidiDiKasir ? '(WAJIB - Barang Subsidi)' : isGuestMode ? '(Wajib jika Tamu beli subsidi)' : '(Otomatis / Scan KTP)'}
+              </label>
+              <label class="text-[10px] bg-red-600 text-white px-2.5 py-1 rounded-lg font-bold cursor-pointer hover:bg-red-700 shrink-0 inline-flex items-center gap-1">
+                <span>Foto / Scan KTP</span>
+                <input type="file" accept="image/*" capture="environment" onchange="scanFotoKtpKasir(this)" class="hidden" />
+              </label>
+            </div>
+            <input id="kasir-nik-subsidi" maxlength="16" placeholder="16 Digit NIK KTP Pembeli" class="w-full border rounded-lg p-2 text-xs bg-white font-mono" ${adaSubsidiDiKasir ? 'required' : ''} />
+            <p id="ktp-ocr-status" class="text-[10px] text-gray-500 mt-1">Klik "Foto / Scan KTP" untuk membaca 16 digit NIK otomatis dari kamera.</p>
           </div>
 
           <div class="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200 space-y-1.5">
