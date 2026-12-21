@@ -1969,22 +1969,36 @@ window.prosesCetakKartu = async (anggotaId, catatPemasukan = false, includeBack 
 
 window.simpanProfilKDMP = async (e) => {
   e.preventDefault();
+  const kontakWaInput = document.getElementById('set-wa').value.trim();
   const payload = {
-    nama_gerai: document.getElementById('set-nama').value,
-    tagline: document.getElementById('set-tagline').value,
-    alamat: document.getElementById('set-alamat').value,
-    jam_operasional: document.getElementById('set-jam').value,
-    kontak_wa: document.getElementById('set-wa').value,
-    deskripsi: document.getElementById('set-deskripsi').value,
+    nama_gerai: document.getElementById('set-nama').value.trim(),
+    tagline: document.getElementById('set-tagline').value.trim(),
+    alamat: document.getElementById('set-alamat').value.trim(),
+    jam_operasional: document.getElementById('set-jam').value.trim(),
+    kontak_wa: kontakWaInput,
+    deskripsi: document.getElementById('set-deskripsi').value.trim(),
     tarif_ongkir: Number(document.getElementById('set-ongkir').value || 3000),
     tarif_cetak_kartu: Number(document.getElementById('set-tarif-kartu').value || 15000),
     bonus_poin_cetak_kartu: Number(document.getElementById('set-bonus-kartu').value || 50)
   };
 
-  const { error } = await supabase.from('profil_koperasi').update(payload).eq('id', 1);
+  let { error } = await supabase.from('profil_koperasi').upsert({ id: 1, ...payload });
+
+  if (error && error.message.includes('kontak_wa')) {
+    const fallbackPayload = { ...payload };
+    delete fallbackPayload.kontak_wa;
+    const retry = await supabase.from('profil_koperasi').upsert({ id: 1, ...fallbackPayload });
+    error = retry.error;
+    if (!error) {
+      alert('Profil tersimpan, tetapi kolom kontak_wa belum ditambahkan di Supabase. Jalankan ALTER TABLE di SQL Editor agar nomor WA ikut tersimpan.');
+      await initApp();
+      return;
+    }
+  }
+
   if (error) return alert('Gagal menyimpan profil: ' + error.message);
 
-  alert('Profil KDMP & Jam Operasional berhasil diperbarui!');
+  alert('Profil KDMP, Kontak WA Admin & Jam Operasional berhasil diperbarui!');
   await initApp();
 };
 
