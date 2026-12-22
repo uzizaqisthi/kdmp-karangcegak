@@ -1417,14 +1417,14 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
 };
 
 window.bacaStrukAgrinas = async (inputEl) => {
-  window.scanFotoKtpKasir = async (inputEl) => {
+window.scanFotoKtpKasir = async (inputEl) => {
   const file = inputEl?.files?.[0];
   if (!file) return;
 
   const statusEl = document.getElementById('ktp-ocr-status');
   if (statusEl) {
     statusEl.className = 'text-[10px] text-amber-800 font-semibold mt-1';
-    statusEl.textContent = 'Memproses foto KTP & membaca 16 digit NIK...';
+    statusEl.textContent = 'Memproses foto KTP & membaca NIK + Nama...';
   }
 
   try {
@@ -1439,9 +1439,9 @@ window.bacaStrukAgrinas = async (inputEl) => {
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           const ctx = canvas.getContext('2d');
-          ctx.filter = 'contrast(1.25) grayscale(1)';
+          ctx.filter = 'contrast(1.3) grayscale(1)';
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.9));
+          resolve(canvas.toDataURL('image/jpeg', 0.92));
         };
         img.onerror = () => reject(new Error('Gagal memproses foto KTP.'));
         img.src = ev.target.result;
@@ -1464,35 +1464,75 @@ window.bacaStrukAgrinas = async (inputEl) => {
       data: { text }
     } = await window.Tesseract.recognize(compressedDataUrl, 'ind+eng');
 
-    // Normalisasi karakter yang sering tertukar saat OCR angka KTP
-    const normalized = text
+    // 1. Ekstrak 16 Digit NIK (normalisasi karakter yang sering tertukar)
+    const normalizedForNik = text
       .replace(/[OoQD]/g, '0')
       .replace(/[Il|!]/g, '1')
       .replace(/[Zz]/g, '2')
       .replace(/[Ss]/g, '5')
       .replace(/[Bb]/g, '8');
 
-    const nikMatch = normalized.match(/\b\d{16}\b/) || normalized.replace(/\s+/g, '').match(/\d{16}/);
+    const nikMatch =
+      normalizedForNik.match(/\b\d{16}\b/) ||
+      normalizedForNik.replace(/\s+/g, '').match(/\d{16}/);
 
-    // Coba ekstrak baris Nama pada KTP jika kolom nama tamu masih kosong
-    const namaMatch = text.match(/Nama\s*[:\-]?\s*([A-Z\s'.]{3,35})/i);
-    const namaGuestEl = document.getElementById('kasir-guest-nama');
-    if (namaMatch && namaGuestEl && !namaGuestEl.value.trim()) {
-      const bersihNama = namaMatch[1].split('\n')[0].trim();
-      if (bersihNama.length >= 3) namaGuestEl.value = bersihNama;
+    // 2. Ekstrak Nama Lengkap dari baris "Nama ..." di KTP
+    const lines = text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let namaTerbaca = '';
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/n\s*a\s*m\s*a/i.test(line)) {
+        // Ambil teks setelah "Nama :" di baris yang sama
+        let kandidat = line.replace(/.*n\s*a\s*m\s*a\s*[:;\-|\s]*/i, '').trim();
+        // Jika kosong di baris yang sama, cek baris berikutnya
+        if ((!kandidat || kandidat.length < 3) && lines[i + 1]) {
+          kandidat = lines[i + 1].trim();
+        }
+        // Bersihkan simbol/angka sampah, sisakan huruf, spasi, titik, apostrof
+        kandidat = kandidat
+          .replace(/[^A-Za-z\s'.]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toUpperCase();
+
+        // Pastikan tidak salah mengambil baris "Tempat/Tgl Lahir"
+        if (kandidat.length >= 3 && !/TEMPAT|LAHIR|TGL|JENIS|KELAMIN/i.test(kandidat)) {
+          namaTerbaca = kandidat;
+          break;
+        }
+      }
     }
 
+    // Isi kolom NIK & Nama (selalu bisa diedit manual)
     const nikInput = document.getElementById('kasir-nik-subsidi');
+    const namaGuestEl = document.getElementById('kasir-guest-nama');
+
     if (nikMatch && nikInput) {
       nikInput.value = nikMatch[0];
-      if (statusEl) {
+    }
+
+    if (namaTerbaca && namaGuestEl) {
+      namaGuestEl.value = namaTerbaca;
+    }
+
+    // Tampilkan hasil pembacaan di bawah kolom NIK
+    if (statusEl) {
+      if (nikMatch && namaTerbaca) {
         statusEl.className = 'text-[10px] text-emerald-700 font-bold mt-1';
-        statusEl.textContent = `NIK KTP terbaca: ${nikMatch[0]}`;
-      }
-    } else {
-      if (statusEl) {
+        statusEl.textContent = `Terbaca — NIK: ${nikMatch[0]} • Nama: ${namaTerbaca} (bisa diedit jika perlu).`;
+      } else if (nikMatch) {
+        statusEl.className = 'text-[10px] text-emerald-700 font-bold mt-1';
+        statusEl.textContent = `NIK terbaca: ${nikMatch[0]}. Nama kurang jelas, silakan ketik/edit manual.`;
+      } else if (namaTerbaca) {
+        statusEl.className = 'text-[10px] text-amber-800 font-semibold mt-1';
+        statusEl.textContent = `Nama terbaca: ${namaTerbaca}. NIK 16 digit kurang jelas, silakan foto ulang atau ketik manual.`;
+      } else {
         statusEl.className = 'text-[10px] text-red-700 font-semibold mt-1';
-        statusEl.textContent = '16 digit NIK kurang jelas terbaca. Foto ulang KTP lebih dekat/terang atau ketik manual.';
+        statusEl.textContent = 'NIK & Nama kurang jelas terbaca. Foto ulang lebih dekat/terang atau ketik manual.';
       }
     }
   } catch (err) {
@@ -1502,112 +1542,6 @@ window.bacaStrukAgrinas = async (inputEl) => {
     }
   } finally {
     inputEl.value = '';
-  }
-};
-  const file = inputEl?.files?.[0];
-  if (!file) return;
-
-  const statusEl = document.getElementById('agrinas-ocr-status');
-  if (statusEl) statusEl.textContent = 'Membaca struk / layar POS Agrinas...';
-
-  try {
-    if (!window.Tesseract) {
-      await new Promise((resolve, reject) => {
-        const sc = document.createElement('script');
-        sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-        sc.onload = resolve;
-        sc.onerror = reject;
-        document.head.appendChild(sc);
-      });
-    }
-
-    const {
-      data: { text }
-    } = await window.Tesseract.recognize(file, 'eng+ind');
-    const cleanText = text.replace(/[|]/g, 'I');
-
-    const matchAgrinas =
-      cleanText.match(/C[O0][-\s]?(\d{6})[-\s]?([O0]3954|\d{5})[-\s]?(\d{5,7})/i) ||
-      cleanText.match(/(?:INVOICE|NO\.?\s*TRANSAKSI|DETAIL\s*TRANSAKSI)[:\s#-]*([A-Z0-9-]{8,25})/i);
-
-    let kodeInvoice = '';
-    if (matchAgrinas) {
-      if (matchAgrinas[3]) {
-        const outletCode = matchAgrinas[2].replace(/O/gi, '0');
-        kodeInvoice = `CO-${matchAgrinas[1]}-${outletCode}-${matchAgrinas[3]}`;
-      } else {
-        kodeInvoice = matchAgrinas[1].trim().toUpperCase();
-      }
-    } else {
-      kodeInvoice = `CO-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-03954-${Math.floor(
-        100000 + Math.random() * 900000
-      )}`;
-    }
-
-    let metodeTerdeteksi = 'Tunai';
-    if (/QRIS/i.test(cleanText)) metodeTerdeteksi = 'QRIS';
-    else if (/DEBIT/i.test(cleanText)) metodeTerdeteksi = 'Debit';
-    else if (/TRANSFER/i.test(cleanText)) metodeTerdeteksi = 'Transfer';
-
-    const lines = cleanText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    const itemTerdeteksi = [];
-    for (let i = 0; i < lines.length; i++) {
-      const qtyMatch = lines[i].match(/^(\d+)\s*[xX×]\s*(?:@|Rp\.?\s*)?[\d.,]+/);
-      if (qtyMatch && i > 0) {
-        const qty = parseInt(qtyMatch[1], 10) || 1;
-        const namaBarisAtas = lines[i - 1].toLowerCase();
-
-        const produkCocok = state.produk.find((p) => {
-          const namaProd = (p.nama || '').toLowerCase();
-          const kataKunci = namaProd.split(/\s+/).filter((w) => w.length >= 3);
-          const jumlahCocok = kataKunci.filter((w) => namaBarisAtas.includes(w)).length;
-          return (
-            namaBarisAtas.includes(namaProd) ||
-            (kataKunci.length > 0 && jumlahCocok >= Math.min(2, kataKunci.length))
-          );
-        });
-
-        if (produkCocok) {
-          itemTerdeteksi.push({ produk: produkCocok, qty });
-        }
-      }
-    }
-
-    preserveKasirInputs(() => {
-      if (itemTerdeteksi.length > 0) {
-        itemTerdeteksi.forEach(({ produk, qty }) => {
-          const existing = state.kasirCart.find((k) => k.id === produk.id);
-          if (existing) {
-            existing.qty += qty;
-          } else {
-            state.kasirCart.push({ ...produk, qty });
-          }
-        });
-      }
-    });
-
-    const refInput = document.getElementById('kasir-ref-agrinas');
-    const metodeEl = document.getElementById('kasir-metode-bayar');
-    if (refInput) refInput.value = kodeInvoice;
-    if (metodeEl) metodeEl.value = metodeTerdeteksi;
-
-    const statusElAfter = document.getElementById('agrinas-ocr-status');
-    if (statusElAfter) {
-      const infoItem =
-        itemTerdeteksi.length > 0
-          ? ` • ${itemTerdeteksi.map((x) => `${x.produk.nama} (${x.qty}x)`).join(', ')} masuk keranjang`
-          : '';
-      statusElAfter.textContent = `Tersinkron: ${kodeInvoice} (${metodeTerdeteksi})${infoItem}`;
-    }
-  } catch (err) {
-    const statusElErr = document.getElementById('agrinas-ocr-status');
-    if (statusElErr) {
-      statusElErr.textContent = 'Gagal membaca otomatis, silakan ketik No. Invoice CO-... secara manual.';
-    }
   }
 };
 
