@@ -1417,6 +1417,112 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
 };
 
 window.bacaStrukAgrinas = async (inputEl) => {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+
+  const statusEl = document.getElementById('agrinas-ocr-status');
+  if (statusEl) statusEl.textContent = 'Membaca struk / layar POS Agrinas...';
+
+  try {
+    if (!window.Tesseract) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        sc.onload = resolve;
+        sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
+    }
+
+    const {
+      data: { text }
+    } = await window.Tesseract.recognize(file, 'eng+ind');
+    const cleanText = text.replace(/[|]/g, 'I');
+
+    const matchAgrinas =
+      cleanText.match(/C[O0][-\s]?(\d{6})[-\s]?([O0]3954|\d{5})[-\s]?(\d{5,7})/i) ||
+      cleanText.match(/(?:INVOICE|NO\.?\s*TRANSAKSI|DETAIL\s*TRANSAKSI)[:\s#-]*([A-Z0-9-]{8,25})/i);
+
+    let kodeInvoice = '';
+    if (matchAgrinas) {
+      if (matchAgrinas[3]) {
+        const outletCode = matchAgrinas[2].replace(/O/gi, '0');
+        kodeInvoice = `CO-${matchAgrinas[1]}-${outletCode}-${matchAgrinas[3]}`;
+      } else {
+        kodeInvoice = matchAgrinas[1].trim().toUpperCase();
+      }
+    } else {
+      kodeInvoice = `CO-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-03954-${Math.floor(
+        100000 + Math.random() * 900000
+      )}`;
+    }
+
+    let metodeTerdeteksi = 'Tunai';
+    if (/QRIS/i.test(cleanText)) metodeTerdeteksi = 'QRIS';
+    else if (/DEBIT/i.test(cleanText)) metodeTerdeteksi = 'Debit';
+    else if (/TRANSFER/i.test(cleanText)) metodeTerdeteksi = 'Transfer';
+
+    const lines = cleanText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const itemTerdeteksi = [];
+    for (let i = 0; i < lines.length; i++) {
+      const qtyMatch = lines[i].match(/^(\d+)\s*[xX×]\s*(?:@|Rp\.?\s*)?[\d.,]+/);
+      if (qtyMatch && i > 0) {
+        const qty = parseInt(qtyMatch[1], 10) || 1;
+        const namaBarisAtas = lines[i - 1].toLowerCase();
+
+        const produkCocok = state.produk.find((p) => {
+          const namaProd = (p.nama || '').toLowerCase();
+          const kataKunci = namaProd.split(/\s+/).filter((w) => w.length >= 3);
+          const jumlahCocok = kataKunci.filter((w) => namaBarisAtas.includes(w)).length;
+          return (
+            namaBarisAtas.includes(namaProd) ||
+            (kataKunci.length > 0 && jumlahCocok >= Math.min(2, kataKunci.length))
+          );
+        });
+
+        if (produkCocok) {
+          itemTerdeteksi.push({ produk: produkCocok, qty });
+        }
+      }
+    }
+
+    preserveKasirInputs(() => {
+      if (itemTerdeteksi.length > 0) {
+        itemTerdeteksi.forEach(({ produk, qty }) => {
+          const existing = state.kasirCart.find((k) => k.id === produk.id);
+          if (existing) {
+            existing.qty += qty;
+          } else {
+            state.kasirCart.push({ ...produk, qty });
+          }
+        });
+      }
+    });
+
+    const refInput = document.getElementById('kasir-ref-agrinas');
+    const metodeEl = document.getElementById('kasir-metode-bayar');
+    if (refInput) refInput.value = kodeInvoice;
+    if (metodeEl) metodeEl.value = metodeTerdeteksi;
+
+    const statusElAfter = document.getElementById('agrinas-ocr-status');
+    if (statusElAfter) {
+      const infoItem =
+        itemTerdeteksi.length > 0
+          ? ` • ${itemTerdeteksi.map((x) => `${x.produk.nama} (${x.qty}x)`).join(', ')} masuk keranjang`
+          : '';
+      statusElAfter.textContent = `Tersinkron: ${kodeInvoice} (${metodeTerdeteksi})${infoItem}`;
+    }
+  } catch (err) {
+    const statusElErr = document.getElementById('agrinas-ocr-status');
+    if (statusElErr) {
+      statusElErr.textContent = 'Gagal membaca otomatis, silakan ketik No. Invoice CO-... secara manual.';
+    }
+  }
+};
 window.scanFotoKtpKasir = async (inputEl) => {
   const file = inputEl?.files?.[0];
   if (!file) return;
