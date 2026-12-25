@@ -1816,6 +1816,8 @@ window.tambahProdukBaru = async (e) => {
 
   const stokGudang = Number(document.getElementById('prod-gudang').value || 0);
   const stokDisplay = Number(document.getElementById('prod-display').value || 0);
+  const stokReject = Math.max(0, Number(document.getElementById('prod-reject')?.value || 0));
+  const catatanReject = document.getElementById('prod-catatan-reject')?.value.trim() || null;
   const jenisBarang = document.getElementById('prod-jenis').value;
   const kelompokBarang = document.getElementById('prod-kelompok').value;
 
@@ -1830,6 +1832,9 @@ window.tambahProdukBaru = async (e) => {
     stok_gudang: stokGudang,
     stok_display: stokDisplay,
     stok: stokDisplay,
+    stok_reject: stokReject,
+    catatan_reject: catatanReject,
+    tanggal_reject: stokReject > 0 ? new Date().toISOString() : null,
     foto_url: fotoUrl || null,
     is_subsidi: kelompokBarang === 'Subsidi',
     is_umkm: kelompokBarang === 'UMKM',
@@ -1867,18 +1872,82 @@ window.toggleTampilKatalog = async (produkId, isTampil) => {
   await initApp();
 };
 
+window.catatBarangReject = async (produkId) => {
+  const item = state.produk.find((x) => String(x.id) === String(produkId));
+  if (!item) return;
+
+  const displayNow = Number(item.stok_display ?? item.stok ?? 0);
+  const gudangNow = Number(item.stok_gudang ?? 0);
+
+  const sumber = prompt(
+    `Pindahkan "${item.nama}" ke Barang Reject.\nAmbil dari mana?\n1 = Stok Display (${displayNow})\n2 = Stok Gudang (${gudangNow})`,
+    '1'
+  );
+  if (sumber === null) return;
+  const dariGudang = sumber.trim() === '2';
+  if (!dariGudang && sumber.trim() !== '1') {
+    return alert('Pilihan tidak valid. Ketik 1 untuk Display atau 2 untuk Gudang.');
+  }
+
+  const stokSumber = dariGudang ? gudangNow : displayNow;
+  const qtyInput = prompt(
+    `Jumlah "${item.nama}" yang reject (Stok ${dariGudang ? 'Gudang' : 'Display'}: ${stokSumber}):`,
+    '1'
+  );
+  if (qtyInput === null) return;
+  const qty = parseInt(qtyInput, 10);
+  if (!qty || qty <= 0) return alert('Masukkan angka jumlah reject yang valid.');
+  if (qty > stokSumber) {
+    return alert(`Jumlah reject (${qty}) melebihi stok ${dariGudang ? 'Gudang' : 'Display'} (${stokSumber}).`);
+  }
+
+  const alasan =
+    prompt('Alasan / catatan reject (contoh: bocor, sobek, expired):', item.catatan_reject || '') ?? '';
+
+  const updateData = {
+    stok_reject: Number(item.stok_reject || 0) + qty,
+    catatan_reject: alasan.trim() || item.catatan_reject || null,
+    tanggal_reject: new Date().toISOString()
+  };
+
+  if (dariGudang) {
+    updateData.stok_gudang = gudangNow - qty;
+  } else {
+    updateData.stok_display = displayNow - qty;
+    updateData.stok = displayNow - qty;
+  }
+
+  const { error } = await supabase.from('produk').update(updateData).eq('id', produkId);
+  if (error) return alert('Gagal mencatat barang reject: ' + error.message);
+
+  alert(
+    `${qty} ${item.satuan || 'unit'} "${item.nama}" berhasil dipindahkan dari ${
+      dariGudang ? 'Gudang' : 'Display'
+    } ke Barang Reject.`
+  );
+  await initApp();
+};
+
 window.simpanEditProduk = async (produkId) => {
   const namaBaru = document.getElementById(`edit-nama-${produkId}`)?.value.trim();
   const satuanBaru = document.getElementById(`edit-satuan-${produkId}`)?.value.trim() || 'Pcs';
   const hargaBaru = Number(document.getElementById(`edit-harga-${produkId}`).value);
   const gudangBaru = Number(document.getElementById(`edit-gudang-${produkId}`).value);
   const displayBaru = Number(document.getElementById(`edit-display-${produkId}`).value);
+  const rejectBaru = Math.max(0, Number(document.getElementById(`edit-reject-${produkId}`)?.value || 0));
+  const catatanRejectBaru = document.getElementById(`edit-catatan-reject-${produkId}`)?.value.trim() || null;
   const jenisBaru = document.getElementById(`edit-jenis-${produkId}`).value;
   const kelompokBaru = document.getElementById(`edit-kelompok-${produkId}`).value;
   const tampilKatalog = document.getElementById(`edit-tampil-${produkId}`)?.checked ?? true;
   const fileInput = document.getElementById(`edit-foto-${produkId}`);
 
   if (!namaBaru) return alert('Nama barang tidak boleh kosong.');
+
+  const produkLama = state.produk.find((x) => String(x.id) === String(produkId));
+  const rejectBerubah =
+    produkLama &&
+    (Number(produkLama.stok_reject || 0) !== rejectBaru ||
+      (produkLama.catatan_reject || null) !== catatanRejectBaru);
 
   const updatePayload = {
     nama: namaBaru,
@@ -1892,8 +1961,14 @@ window.simpanEditProduk = async (produkId) => {
     harga: hargaBaru,
     stok_gudang: gudangBaru,
     stok_display: displayBaru,
-    stok: displayBaru
+    stok: displayBaru,
+    stok_reject: rejectBaru,
+    catatan_reject: catatanRejectBaru
   };
+
+  if (rejectBerubah) {
+    updatePayload.tanggal_reject = rejectBaru > 0 ? new Date().toISOString() : null;
+  }
 
   if (fileInput?.files?.[0]) {
     try {
@@ -3498,6 +3573,16 @@ function renderOwnerTabContent() {
             <input id="prod-gudang" type="number" placeholder="Stok Gudang" class="border rounded-lg p-2 text-xs" required />
             <input id="prod-display" type="number" placeholder="Stok Display" class="border rounded-lg p-2 text-xs" required />
           </div>
+          <div class="grid grid-cols-2 gap-2 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+            <div>
+              <label class="text-[10px] font-bold text-rose-700 block">Stok Reject</label>
+              <input id="prod-reject" type="number" min="0" value="0" placeholder="0" class="w-full border rounded-lg p-1.5 text-xs bg-white mt-0.5" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-rose-700 block">Catatan Reject</label>
+              <input id="prod-catatan-reject" placeholder="Bocor / expired" class="w-full border rounded-lg p-1.5 text-xs bg-white mt-0.5" />
+            </div>
+          </div>
           <div>
             <label class="text-xs text-gray-500">Foto Produk (Rasio 1:1)</label>
             <input id="prod-foto" type="file" accept="image/*" class="w-full text-xs mt-1" />
@@ -3536,6 +3621,7 @@ function renderOwnerTabContent() {
                 <th class="p-2">Harga (Rp)</th>
                 <th class="p-2">Gudang</th>
                 <th class="p-2">Display</th>
+                <th class="p-2 text-rose-700">Reject</th>
                 <th class="p-2">Aksi</th>
               </tr>
             </thead>
@@ -3547,6 +3633,10 @@ function renderOwnerTabContent() {
                   const isTampilKatalog = !item.sembunyikan_katalog && jns !== 'Packaging';
                   const safeNamaAttr = (item.nama || '').replace(/"/g, '&quot;');
                   const safeSatuanAttr = (item.satuan || 'Pcs').replace(/"/g, '&quot;');
+                  const safeCatatanRejectAttr = (item.catatan_reject || '').replace(/"/g, '&quot;');
+                  const tglReject = item.tanggal_reject
+                    ? new Date(item.tanggal_reject).toLocaleDateString('id-ID')
+                    : '';
                   return `
                   <tr class="border-b align-top ${!isTampilKatalog ? 'bg-gray-50/80' : ''}">
                     <td class="p-2 space-y-1.5 min-w-[240px]">
@@ -3590,6 +3680,14 @@ function renderOwnerTabContent() {
                     </td>
                     <td class="p-2">
                       <input id="edit-display-${item.id}" type="number" value="${item.stok_display ?? item.stok ?? 0}" class="border rounded p-1.5 w-16 text-emerald-700 font-bold" />
+                    </td>
+                    <td class="p-2 min-w-[145px] space-y-1">
+                      <div class="flex items-center gap-1">
+                        <input id="edit-reject-${item.id}" type="number" min="0" value="${item.stok_reject ?? 0}" class="border border-rose-300 rounded p-1.5 w-14 text-rose-700 font-bold bg-rose-50/50" title="Jumlah Barang Reject" />
+                        <button type="button" onclick="catatBarangReject(${item.id})" class="bg-rose-600 text-white px-2 py-1.5 rounded text-[10px] font-bold hover:bg-rose-700 whitespace-nowrap" title="Pindahkan stok Display/Gudang ke Reject">+ Reject</button>
+                      </div>
+                      <input id="edit-catatan-reject-${item.id}" value="${safeCatatanRejectAttr}" placeholder="Alasan reject" class="w-full border rounded px-1.5 py-1 text-[10px] bg-white" title="Catatan / alasan reject" />
+                      ${tglReject ? `<p class="text-[9px] text-gray-400">Update: ${tglReject}</p>` : ''}
                     </td>
                     <td class="p-2 space-y-1.5">
                       <button type="button" onclick="simpanEditProduk(${item.id})" class="w-full bg-emerald-600 text-white px-2.5 py-1.5 rounded font-bold hover:bg-emerald-700">Simpan</button>
