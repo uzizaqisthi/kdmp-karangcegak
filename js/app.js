@@ -6,11 +6,18 @@ const JENIS_BARANG_LIST = [
   'Sembako',
   'Pupuk',
   'Bahan Makanan',
-  'Peralatan Rumah Tangga',
+  'Bumbu & Bahan Dapur',
+  'Makanan',
+  'Minuman',
   'Snack',
+  'Sabun-sabun',
+  'Self Care',
+  'Baby Care',
+  'Peralatan Rumah Tangga',
   'Kebutuhan Rumah Tangga',
-  'Lain-lain',
-  'Kemasan'
+  'Kesehatan / P3K',
+  'Packaging',
+  'Lain-lain'
 ];
 
 // Logo Kopdes Merah Putih Karangcegak untuk Header
@@ -468,7 +475,7 @@ function getJenisProduk(item) {
 
   const nama = (item.nama || '').toLowerCase();
   if (nama.includes('pupuk') || nama.includes('urea') || nama.includes('npk') || nama.includes('phonska')) return 'Pupuk';
-  if (nama.includes('plastik') || kat === 'Kemasan') return 'Kemasan';
+  if (nama.includes('plastik') || kat === 'Packaging') return 'Packaging';
   if (nama.includes('beras') || nama.includes('minyak') || nama.includes('gula') || nama.includes('terigu') || nama.includes('lpg'))
     return 'Sembako';
   return 'Lain-lain';
@@ -527,7 +534,7 @@ function getReadyStockSorted() {
     state.produk.filter(
       (item) =>
         !item.sembunyikan_katalog &&
-        getJenisProduk(item) !== 'Kemasan' &&
+        getJenisProduk(item) !== 'Packaging' &&
         (item.stok_display ?? item.stok ?? 0) > 0
     ),
     'nama_asc'
@@ -982,7 +989,7 @@ const isActingAsMember = () =>
 
 function getOpsiPlastik() {
   const dariProduk = state.produk.filter(
-    (p) => getJenisProduk(p) === 'Kemasan' || (p.nama || '').toLowerCase().includes('plastik')
+    (p) => getJenisProduk(p) === 'Packaging' || (p.nama || '').toLowerCase().includes('plastik')
   );
   if (dariProduk.length > 0) return dariProduk;
   return [
@@ -1174,7 +1181,7 @@ window.checkoutMember = async (e) => {
     daftarBarang.push({
       id: plastikDipilih.id,
       nama: plastikDipilih.nama,
-      jenis: 'Kemasan',
+      jenis: 'Packaging',
       kelompok: 'Non-Subsidi',
       qty: plastikQty,
       satuan: plastikDipilih.satuan || 'Lembar',
@@ -1411,7 +1418,7 @@ window.tambahPlastikVirtualKasir = (id, nama, harga) => {
     if (existing) {
       existing.qty += 1;
     } else {
-      state.kasirCart.push({ id, nama, harga: Number(harga), satuan: 'Lembar', qty: 1, kategori: 'Kemasan' });
+      state.kasirCart.push({ id, nama, harga: Number(harga), satuan: 'Lembar', qty: 1, kategori: 'Packaging' });
     }
   });
 };
@@ -1826,7 +1833,7 @@ window.tambahProdukBaru = async (e) => {
     foto_url: fotoUrl || null,
     is_subsidi: kelompokBarang === 'Subsidi',
     is_umkm: kelompokBarang === 'UMKM',
-    sembunyikan_katalog: document.getElementById('prod-sembunyi').checked || jenisBarang === 'Kemasan',
+    sembunyikan_katalog: document.getElementById('prod-sembunyi').checked || jenisBarang === 'Packaging',
     dapat_poin: document.getElementById('prod-poin').checked
   };
 
@@ -2889,7 +2896,7 @@ function renderPublicOrMemberTab(effectiveMember) {
         </div>
 
         <form onsubmit="checkoutMember(event)" class="bg-white p-5 rounded-2xl shadow-sm border space-y-3">
-          <h3 class="font-bold text-gray-800">Rincian Pengambilan & Kemasan</h3>
+          <h3 class="font-bold text-gray-800">Rincian Pengambilan & Packaging</h3>
           <div>
             <label class="text-xs text-gray-500">Metode Pengambilan</label>
             <select id="co-metode-ambil" onchange="hitungUlangRingkasanCheckout()" class="w-full border rounded-lg p-2 text-sm mt-1">
@@ -3029,7 +3036,7 @@ function renderPublicOrMemberTab(effectiveMember) {
   // DEFAULT TAB: KATALOG PRODUK + SLIDE BANNER PROMO + KONTROL - 1 + DI SETIAP FOTO PRODUK
   const kelompokOpsi = ['Semua', 'Subsidi', 'Non-Subsidi', 'UMKM'];
   const produkPublik = sortListProduk(
-    state.produk.filter((item) => !item.sembunyikan_katalog && getJenisProduk(item) !== 'Kemasan'),
+    state.produk.filter((item) => !item.sembunyikan_katalog && getJenisProduk(item) !== 'Packaging'),
     state.sortProduk
   );
 
@@ -3147,7 +3154,7 @@ function renderPublicOrMemberTab(effectiveMember) {
             <input oninput="setSearchQuery(this.value)" value="${state.searchQuery}" placeholder="Cari nama barang..." class="border rounded-xl px-3 py-1.5 text-xs bg-white w-44" />
             <select onchange="setFilterJenis(this.value)" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white font-semibold">
               <option value="Semua">Semua Jenis Barang</option>
-              ${JENIS_BARANG_LIST.filter((j) => j !== 'Kemasan')
+              ${JENIS_BARANG_LIST.filter((j) => j !== 'Packaging')
                 .map((j) => `<option value="${j}" ${state.filterJenis === j ? 'selected' : ''}>${j}</option>`)
                 .join('')}
             </select>
@@ -3289,7 +3296,7 @@ function renderOwnerTabContent() {
     const produkKasirUrut = sortListProduk(
       state.produk.filter(
         (it) =>
-          getJenisProduk(it) !== 'Kemasan' &&
+          getJenisProduk(it) !== 'Packaging' &&
           (!state.searchKasir || (it.nama || '').toLowerCase().includes(state.searchKasir))
       ),
       state.sortProduk
@@ -3537,7 +3544,7 @@ function renderOwnerTabContent() {
                 .map((item) => {
                   const grp = getKelompokProduk(item);
                   const jns = getJenisProduk(item);
-                  const isTampilKatalog = !item.sembunyikan_katalog && jns !== 'Kemasan';
+                  const isTampilKatalog = !item.sembunyikan_katalog && jns !== 'Packaging';
                   const safeNamaAttr = (item.nama || '').replace(/"/g, '&quot;');
                   const safeSatuanAttr = (item.satuan || 'Pcs').replace(/"/g, '&quot;');
                   return `
